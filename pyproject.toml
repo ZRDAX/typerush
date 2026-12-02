@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "typerush"
+version = "0.1.0"
+description = "TypeRush desktop typing game and modular API"
+requires-python = ">=3.12,<3.15"
+dynamic = ["dependencies"]
+
+[tool.setuptools]
+packages = ["backend", "backend.app", "backend.app.api", "backend.app.api.routes", "backend.app.core", "backend.app.domain", "backend.app.websocket", "desktop", "desktop.app", "desktop.app.services", "typerush_core"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements_typerush.txt"]}
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

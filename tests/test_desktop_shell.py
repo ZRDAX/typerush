@@ -1,0 +1,40 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import UUID
+
+from desktop.app.main import main
+from desktop.app.multiplayer import build_multiplayer_race
+
+
+def test_desktop_shell_builds_its_first_view() -> None:
+    page = SimpleNamespace(window=SimpleNamespace(), add=Mock(), run_task=Mock())
+
+    asyncio.run(main(page))
+
+    assert page.title == "TypeRush · Treino"
+    assert page.add.call_count == 1
+    assert page.run_task.call_count == 2
+    assert page.window.width == 1440
+    assert page.window.height == 900
+    assert page.window.min_width == 720
+    assert page.window.min_height == 620
+
+
+def test_multiplayer_race_screen_builds_with_room_context() -> None:
+    page = SimpleNamespace(
+        add=Mock(), update=Mock(), run_task=Mock(), window=SimpleNamespace()
+    )
+
+    asyncio.run(
+        build_multiplayer_race(
+            page,
+            UUID("64f1c9f0-55cd-4b32-a982-5f2bb9065f38"),
+            "local-test-token",
+        )
+    )
+
+    assert page.title == "TypeRush · Partida"
+    assert page.add.call_count == 1
+    assert page.update.call_count == 1
+    assert page.run_task.call_count == 1

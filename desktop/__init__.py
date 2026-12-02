@@ -1,0 +1,1 @@
+"""TypeRush desktop application package."""
