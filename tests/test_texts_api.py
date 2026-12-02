@@ -80,8 +80,6 @@ async def test_random_text_returns_not_found_when_no_seed_text_matches(monkeypat
     monkeypatch.setattr("backend.app.api.routes.texts.SupabasePublicRest.get", request)
 
     with pytest.raises(HTTPException) as error:
-        await get_random_text(
-            Settings(supabase_url="http://supabase", supabase_anon_key="anon")
-        )
+        await get_random_text(Settings(supabase_url="http://supabase", supabase_anon_key="anon"))
 
     assert error.value.status_code == 404

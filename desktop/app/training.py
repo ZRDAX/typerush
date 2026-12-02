@@ -1,5 +1,4 @@
 import asyncio
-import os
 import time
 from typing import Any
 from uuid import uuid4
@@ -7,11 +6,13 @@ from uuid import uuid4
 import flet as ft
 import httpx
 
+from desktop.app.api_config import API_URL
 from typerush_core.typing import TypingMetrics, TypingSession
 
 from .auth import AuthenticatedAccount, DesktopAuthService, build_auth_screen
+from .caret import caret_renderer
 from .dashboard import build_dashboard
-from .results import build_training_result
+from .results import TrainingResultScreen
 from .services.account import AccountApi
 from .settings import build_settings_screen
 from .social import build_rooms_screen
@@ -23,7 +24,6 @@ TEXT = "#F2F3F7"
 MUTED = "#898D9A"
 VIOLET = "#9471FF"
 CYAN = "#42CAD4"
-API_URL = os.getenv("TYPERUSH_API_URL", "http://127.0.0.1:8001").rstrip("/")
 
 
 async def build_training(page: ft.Page) -> None:
@@ -90,6 +90,7 @@ async def build_training(page: ft.Page) -> None:
         wpm_samples.clear()
         if screen_host is not None and training_screen is not None:
             screen_host.content = training_screen
+            page.title = "TypeRush · Treino"
         status_text.value = "Carregando texto de treino…"
         status_text.color = MUTED
         input_field.disabled = True
@@ -120,7 +121,7 @@ async def build_training(page: ft.Page) -> None:
             text_record = None
             target_view.spans = []
             status_text.value = (
-                "Não foi possível carregar um texto. Verifique a API e tente novamente."
+                "Não foi possível carregar um texto. Verifique a conexão e clique em Novo texto."
             )
             status_text.color = "#F29A9A"
         page.update()
@@ -156,7 +157,7 @@ async def build_training(page: ft.Page) -> None:
                 if len(wpm_samples) > 32:
                     del wpm_samples[:-32]
                 if screen_host is not None:
-                    screen_host.content = build_training_result(
+                    result_screen = TrainingResultScreen(
                         metrics,
                         text_title=(
                             text_record.get("title", "Treino solo")
@@ -168,6 +169,7 @@ async def build_training(page: ft.Page) -> None:
                         on_new_text=lambda: page.run_task(fetch_text),
                         persistence_status=result_persist_status,
                     )
+                    result_screen.show(page, screen_host)
                 if authenticated_account is None:
                     result_persist_status.value = "Entre na conta para salvar este resultado."
                 elif not result_save_started:
@@ -183,8 +185,7 @@ async def build_training(page: ft.Page) -> None:
         old_value = session.typed_text
         common = 0
         while (
-            common < min(len(old_value), len(new_value))
-            and old_value[common] == new_value[common]
+            common < min(len(old_value), len(new_value)) and old_value[common] == new_value[common]
         ):
             common += 1
 
@@ -306,7 +307,7 @@ async def build_training(page: ft.Page) -> None:
         visible=False,
     )
     settings_button = ft.Button(
-        content=ft.Text("Settings", color=TEXT),
+        content=ft.Text("Ajustes", color=TEXT),
         icon=ft.Icons.SETTINGS_OUTLINED,
         on_click=lambda _: page.run_task(open_settings),
         bgcolor=CARD_SOFT,
@@ -345,22 +346,16 @@ async def build_training(page: ft.Page) -> None:
 
     def apply_preferences(updated: dict[str, Any]) -> None:
         preferences.update(updated)
-        size = {"S": 18, "M": 25, "L": 30, "XL": 34}.get(
-            preferences.get("text_size", "M"), 25
-        )
+        size = {"S": 18, "M": 25, "L": 30, "XL": 34}.get(preferences.get("text_size", "M"), 25)
         target_view.size = size
         input_field.text_style = ft.TextStyle(
             font_family="JetBrains Mono",
             font_family_fallback=["Consolas", "monospace"],
-            size={"S": 14, "M": 18, "L": 21, "XL": 24}.get(
-                preferences.get("text_size", "M"), 18
-            ),
+            size={"S": 14, "M": 18, "L": 21, "XL": 24}.get(preferences.get("text_size", "M"), 18),
         )
         stats_mode = preferences.get("live_stats", "full")
         for index, item in enumerate(metric_items):
-            item.visible = stats_mode == "full" or (
-                stats_mode == "minimal" and index < 3
-            )
+            item.visible = stats_mode == "full" or (stats_mode == "minimal" and index < 3)
         if session is not None and text_record is not None:
             _render_target(
                 target_view,
@@ -389,6 +384,7 @@ async def build_training(page: ft.Page) -> None:
         status_text.color = MUTED
         if screen_host is not None:
             screen_host.content = training_screen
+            page.title = "TypeRush · Treino"
         update_metrics(session.metrics(time.monotonic()), render_text=True)
         page.update()
         await input_field.focus()
@@ -413,7 +409,7 @@ async def build_training(page: ft.Page) -> None:
             on_logout=lambda: page.run_task(log_out),
         )
         screen_host.content = dashboard
-        page.title = "TypeRush · Dashboard"
+        page.title = "TypeRush · Painel"
         page.update()
         page.run_task(refresh_dashboard, dashboard)
 
@@ -489,7 +485,7 @@ async def build_training(page: ft.Page) -> None:
         nonlocal authenticated_account
         authenticated_account = account
         settings_button.visible = True
-        account_button.content = ft.Text("Dashboard", color=TEXT)
+        account_button.content = ft.Text("Painel", color=TEXT)
         account_button.icon = ft.Icons.HOME_OUTLINED
         account_button.visible = True
         logout_button.visible = True
@@ -561,120 +557,128 @@ async def build_training(page: ft.Page) -> None:
         scroll=ft.ScrollMode.AUTO,
         spacing=20,
         controls=[
-                ft.ResponsiveRow(
-                    columns=12,
-                    spacing=12,
-                    run_spacing=10,
-                    controls=[
-                        ft.Container(
-                            col={
-                                ft.ResponsiveRowBreakpoint.XS: 12,
-                                ft.ResponsiveRowBreakpoint.MD: 5,
-                            },
-                            content=ft.Row(
-                                spacing=12,
-                                controls=[
-                                    ft.Text(
-                                        "TypeRush", size=20,
-                                        weight=ft.FontWeight.BOLD, color=TEXT,
+            ft.ResponsiveRow(
+                columns=12,
+                spacing=12,
+                run_spacing=10,
+                controls=[
+                    ft.Container(
+                        col={
+                            ft.ResponsiveRowBreakpoint.XS: 12,
+                            ft.ResponsiveRowBreakpoint.MD: 5,
+                        },
+                        content=ft.Row(
+                            spacing=12,
+                            controls=[
+                                ft.Text(
+                                    "TypeRush",
+                                    size=20,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=TEXT,
+                                ),
+                                ft.Container(width=5, height=5, bgcolor=CYAN, border_radius=5),
+                                ft.Container(
+                                    padding=ft.Padding.symmetric(horizontal=9, vertical=5),
+                                    border=ft.Border.all(1, "#292B35"),
+                                    border_radius=7,
+                                    content=ft.Text(
+                                        "TREINO SOLO",
+                                        size=9,
+                                        color=MUTED,
+                                        weight=ft.FontWeight.BOLD,
                                     ),
-                                    ft.Container(width=5, height=5, bgcolor=CYAN, border_radius=5),
-                                    ft.Container(
-                                        padding=ft.Padding.symmetric(horizontal=9, vertical=5),
-                                        border=ft.Border.all(1, "#292B35"),
-                                        border_radius=7,
-                                        content=ft.Text(
-                                            "SOLO PRACTICE", size=9, color=MUTED,
-                                            weight=ft.FontWeight.BOLD,
-                                        ),
-                                    ),
-                                ],
-                            ),
+                                ),
+                            ],
                         ),
-                        ft.Container(
-                            col={
-                                ft.ResponsiveRowBreakpoint.XS: 12,
-                                ft.ResponsiveRowBreakpoint.MD: 7,
-                            },
-                            content=ft.Row(
-                                wrap=True,
-                                spacing=10,
-                                alignment=ft.MainAxisAlignment.END,
-                                controls=[
-                                    difficulty,
-                                    reload_button,
-                                    account_button,
-                                    settings_button,
-                                    logout_button,
-                                ],
-                            ),
+                    ),
+                    ft.Container(
+                        col={
+                            ft.ResponsiveRowBreakpoint.XS: 12,
+                            ft.ResponsiveRowBreakpoint.MD: 7,
+                        },
+                        content=ft.Row(
+                            wrap=True,
+                            spacing=10,
+                            alignment=ft.MainAxisAlignment.END,
+                            controls=[
+                                difficulty,
+                                reload_button,
+                                account_button,
+                                settings_button,
+                                logout_button,
+                            ],
+                        ),
+                    ),
+                ],
+            ),
+            ft.Container(
+                padding=ft.Padding.symmetric(horizontal=8, vertical=5),
+                border=ft.Border.only(
+                    top=ft.BorderSide(1, "#292B35"),
+                    bottom=ft.BorderSide(1, "#292B35"),
+                ),
+                content=metric_row,
+            ),
+            ft.Container(
+                padding=ft.Padding.symmetric(horizontal=28, vertical=26),
+                border=ft.Border.all(1, "#20222B"),
+                border_radius=18,
+                bgcolor=CARD,
+                content=ft.Column(
+                    spacing=18,
+                    controls=[
+                        ft.Row(
+                            wrap=True,
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text(
+                                    "TEXTO DO TREINO",
+                                    size=11,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=MUTED,
+                                ),
+                                ft.Text(
+                                    "PORTUGUÊS · BR",
+                                    size=10,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=CYAN,
+                                ),
+                            ],
+                        ),
+                        target_view,
+                        ft.Container(height=1, bgcolor="#252731"),
+                        ft.ResponsiveRow(
+                            columns=12,
+                            controls=[
+                                ft.Container(
+                                    col=12,
+                                    content=input_field,
+                                ),
+                            ],
+                        ),
+                        ft.ResponsiveRow(
+                            columns=12,
+                            spacing=12,
+                            controls=[
+                                ft.Container(
+                                    col={
+                                        ft.ResponsiveRowBreakpoint.XS: 12,
+                                        ft.ResponsiveRowBreakpoint.MD: 8,
+                                    },
+                                    content=progress_bar,
+                                ),
+                                ft.Container(
+                                    col={
+                                        ft.ResponsiveRowBreakpoint.XS: 12,
+                                        ft.ResponsiveRowBreakpoint.MD: 4,
+                                    },
+                                    content=status_text,
+                                ),
+                            ],
                         ),
                     ],
                 ),
-                ft.Container(
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=5),
-                    border=ft.Border.only(
-                        top=ft.BorderSide(1, "#292B35"),
-                        bottom=ft.BorderSide(1, "#292B35"),
-                    ),
-                    content=metric_row,
-                ),
-                ft.Container(
-                    padding=ft.Padding.symmetric(horizontal=28, vertical=26),
-                    border=ft.Border.all(1, "#20222B"),
-                    border_radius=18,
-                    bgcolor=CARD,
-                    content=ft.Column(
-                        spacing=18,
-                        controls=[
-                            ft.Row(
-                                wrap=True,
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                controls=[
-                                    ft.Text(
-                                        "TEXTO DO TREINO", size=11,
-                                        weight=ft.FontWeight.BOLD, color=MUTED,
-                                    ),
-                                    ft.Text(
-                                        "PORTUGUÊS · BR", size=10,
-                                        weight=ft.FontWeight.BOLD, color=CYAN,
-                                    ),
-                                ],
-                            ),
-                            target_view,
-                            ft.Container(height=1, bgcolor="#252731"),
-                            ft.ResponsiveRow(
-                                columns=12,
-                                controls=[
-                                    ft.Container(
-                                        col=12,
-                                        content=input_field,
-                                    ),
-                                ],
-                            ),
-                            ft.ResponsiveRow(
-                                columns=12,
-                                spacing=12,
-                                controls=[
-                                    ft.Container(
-                                        col={
-                                            ft.ResponsiveRowBreakpoint.XS: 12,
-                                            ft.ResponsiveRowBreakpoint.MD: 8,
-                                        },
-                                        content=progress_bar,
-                                    ),
-                                    ft.Container(
-                                        col={
-                                            ft.ResponsiveRowBreakpoint.XS: 12,
-                                            ft.ResponsiveRowBreakpoint.MD: 4,
-                                        },
-                                        content=status_text,
-                                    ),
-                                ],
-                            ),
-                        ],
-                    ),
-                ),
+            ),
         ],
     )
     screen_host = ft.Container(expand=True, content=training_screen)
@@ -711,34 +715,7 @@ def _render_target(
                     style=ft.TextStyle(color="#F29A9A", bgcolor="#48272D"),
                 )
             )
-    if len(typed) < len(target):
-        if caret_style == "line":
-            spans.append(
-                ft.TextSpan(text="▏", style=ft.TextStyle(color=CYAN, weight=ft.FontWeight.BOLD))
-            )
-            spans.append(
-                ft.TextSpan(text=target[len(typed) :], style=ft.TextStyle(color="#777481"))
-            )
-        elif caret_style == "block":
-            spans.append(
-                ft.TextSpan(
-                    text=target[len(typed)],
-                    style=ft.TextStyle(color=BACKGROUND, bgcolor=CYAN, weight=ft.FontWeight.BOLD),
-                )
-            )
-            spans.append(
-                ft.TextSpan(text=target[len(typed) + 1 :], style=ft.TextStyle(color="#777481"))
-            )
-        else:
-            spans.append(
-                ft.TextSpan(
-                    text=target[len(typed)],
-                    style=ft.TextStyle(color="#777481", decoration=ft.TextDecoration.UNDERLINE),
-                )
-            )
-            spans.append(
-                ft.TextSpan(text=target[len(typed) + 1 :], style=ft.TextStyle(color="#777481"))
-            )
+    spans.extend(caret_renderer(caret_style).render(target[len(typed) :], "#777481"))
     view.spans = spans
 
 

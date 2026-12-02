@@ -67,3 +67,13 @@ def test_only_one_printable_character_can_be_entered_at_a_time() -> None:
 def test_empty_target_is_rejected() -> None:
     with pytest.raises(ValueError):
         TypingSession("")
+
+
+def test_typing_past_the_end_with_errors_is_rejected_without_index_error() -> None:
+    session = TypingSession("ab")
+    session.type_character("a", now=1.0)
+    session.type_character("x", now=2.0)
+
+    with pytest.raises(ValueError):
+        session.type_character("c", now=3.0)
+    assert session.typed_text == "ax"

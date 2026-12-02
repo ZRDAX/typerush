@@ -73,13 +73,11 @@ def build_navigation_sidebar(
                     content=ft.Text("T", size=22, weight=ft.FontWeight.BOLD, color=TEXT),
                 ),
                 ft.Container(height=14),
-                item("Home", ft.Icons.DASHBOARD, on_home),
-                item("Play", ft.Icons.KEYBOARD, on_practice),
-                item("Race", ft.Icons.GROUPS, on_rooms),
-                item("Ranks", ft.Icons.EMOJI_EVENTS, None, available=False),
-                item("Profile", ft.Icons.PERSON_OUTLINE, None, available=False),
+                item("Início", ft.Icons.DASHBOARD, on_home),
+                item("Treino", ft.Icons.KEYBOARD, on_practice),
+                item("Salas", ft.Icons.GROUPS, on_rooms),
                 ft.Container(expand=True),
-                item("Settings", ft.Icons.SETTINGS, on_settings),
+                item("Ajustes", ft.Icons.SETTINGS, on_settings),
             ],
         ),
     )
@@ -181,7 +179,7 @@ def build_dashboard(
                         ft.Text(
                             "TYPERUSH · SEU ESPAÇO", size=8, color=CYAN, weight=ft.FontWeight.BOLD
                         ),
-                        ft.Text("Dashboard", size=18, color=TEXT, weight=ft.FontWeight.BOLD),
+                        ft.Text("Painel", size=18, color=TEXT, weight=ft.FontWeight.BOLD),
                     ],
                 ),
                 ft.Row(
@@ -614,7 +612,7 @@ def _recent_sessions(sessions: list[dict[str, Any]], loaded: bool, failed: bool)
             ft.Container(
                 width=43,
                 alignment=ft.Alignment(1, 0),
-                content=ft.Text("PREC.", size=7, color=FAINT),
+                content=ft.Text("PRECISÃO", size=7, color=FAINT),
             ),
             ft.Container(
                 width=63,

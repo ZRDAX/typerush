@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+# Supabase client config: only the project URL and its publishable key.
+!.env.supabase
 
 # Python
 __pycache__/

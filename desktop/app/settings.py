@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from typing import Any
 
 import flet as ft
 
+from desktop.app.api_config import API_URL
+from desktop.app.caret import caret_renderer
 from desktop.app.dashboard import build_navigation_sidebar, build_profile_chip
 from desktop.app.services.account import AccountApi
 
@@ -15,7 +16,6 @@ TEXT = "#F2F3F7"
 MUTED = "#898D9A"
 VIOLET = "#9471FF"
 CYAN = "#42CAD4"
-API_URL = os.getenv("TYPERUSH_API_URL", "http://127.0.0.1:8001").rstrip("/")
 
 
 def build_settings_screen(
@@ -73,7 +73,7 @@ def build_settings_screen(
         active_color=VIOLET,
     )
     preview_text = ft.Text(
-        "the quick brown fox jumps over the lazy dog",
+        "cada tecla certa aproxima você do próximo recorde",
         size=20,
         font_family="JetBrains Mono",
         font_family_fallback=["Consolas", "monospace"],
@@ -106,9 +106,7 @@ def build_settings_screen(
         page.update()
 
     def apply_preview() -> None:
-        size = {"S": 16, "M": 20, "L": 25, "XL": 30}.get(
-            preferences.get("text_size", "M"), 20
-        )
+        size = {"S": 16, "M": 20, "L": 25, "XL": 30}.get(preferences.get("text_size", "M"), 20)
         preview_text.size = size
         preview_text.spans = _preview_spans(preferences.get("caret", "line"))
 
@@ -179,7 +177,7 @@ def build_settings_screen(
                         controls=[
                             build_profile_chip(profile or {}),
                             ft.Button(
-                                content=ft.Text("← Dashboard", color=TEXT),
+                                content=ft.Text("← Painel", color=TEXT),
                                 on_click=lambda _: on_back(),
                                 bgcolor=CARD,
                             ),
@@ -187,7 +185,7 @@ def build_settings_screen(
                     ),
                 ],
             ),
-            ft.Text("Settings", size=28, weight=ft.FontWeight.BOLD, color=TEXT),
+            ft.Text("Ajustes", size=28, weight=ft.FontWeight.BOLD, color=TEXT),
             ft.ResponsiveRow(
                 columns=12,
                 spacing=16,
@@ -201,18 +199,13 @@ def build_settings_screen(
                         content=ft.Column(
                             spacing=8,
                             controls=[
-                                ft.Text("PREFERENCES", size=9, color=MUTED),
+                                ft.Text("PREFERÊNCIAS", size=9, color=MUTED),
                                 ft.Container(
                                     padding=10,
                                     bgcolor="#22242D",
                                     border_radius=7,
-                                    content=ft.Text("Typing", color=TEXT, size=12),
+                                    content=ft.Text("Digitação", color=TEXT, size=12),
                                 ),
-                                ft.Text("Appearance · em breve", color="#626674", size=11),
-                                ft.Text("Sound · em breve", color="#626674", size=11),
-                                ft.Text("Keyboard · em breve", color="#626674", size=11),
-                                ft.Text("Account · em breve", color="#626674", size=11),
-                                ft.Text("Privacy · em breve", color="#626674", size=11),
                             ],
                         ),
                     ),
@@ -225,7 +218,9 @@ def build_settings_screen(
                         content=ft.Column(
                             spacing=12,
                             controls=[
-                                ft.Text("Typing", size=18, weight=ft.FontWeight.BOLD, color=TEXT),
+                                ft.Text(
+                                    "Digitação", size=18, weight=ft.FontWeight.BOLD, color=TEXT
+                                ),
                                 ft.Text("Prévia ao vivo", size=10, color=MUTED),
                                 ft.Container(
                                     padding=16,
@@ -279,38 +274,9 @@ def build_settings_screen(
 
 
 def _preview_spans(caret_style: str) -> list[ft.TextSpan]:
-    text = "the quick brown fox jumps over the lazy dog"
+    text = "cada tecla certa aproxima você do próximo recorde"
     next_index = 11
-    spans: list[ft.TextSpan] = []
-    if caret_style == "line":
-        spans.append(ft.TextSpan(text=text[:next_index], style=ft.TextStyle(color=CYAN)))
-        spans.append(
-            ft.TextSpan(
-                text="▏",
-                style=ft.TextStyle(color=CYAN, weight=ft.FontWeight.BOLD),
-            )
-        )
-        spans.append(ft.TextSpan(text=text[next_index:], style=ft.TextStyle(color=TEXT)))
-    elif caret_style == "block":
-        spans.extend(
-            [
-                ft.TextSpan(text=text[:next_index], style=ft.TextStyle(color=CYAN)),
-                ft.TextSpan(
-                    text=text[next_index],
-                    style=ft.TextStyle(color=BACKGROUND, bgcolor=CYAN),
-                ),
-                ft.TextSpan(text=text[next_index + 1 :], style=ft.TextStyle(color=TEXT)),
-            ]
-        )
-    else:
-        spans.extend(
-            [
-                ft.TextSpan(text=text[:next_index], style=ft.TextStyle(color=CYAN)),
-                ft.TextSpan(
-                    text=text[next_index],
-                    style=ft.TextStyle(color=TEXT, decoration=ft.TextDecoration.UNDERLINE),
-                ),
-                ft.TextSpan(text=text[next_index + 1 :], style=ft.TextStyle(color=TEXT)),
-            ]
-        )
-    return spans
+    return [
+        ft.TextSpan(text=text[:next_index], style=ft.TextStyle(color=CYAN)),
+        *caret_renderer(caret_style).render(text[next_index:], TEXT),
+    ]

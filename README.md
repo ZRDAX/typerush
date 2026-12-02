@@ -7,12 +7,11 @@ Jogo competitivo de digitação para Windows, com cliente desktop em Flet, API F
 ## Requisitos
 
 - Python 3.12, 3.13 ou 3.14.
-- Docker Desktop e Docker Compose para API e PostgreSQL locais.
-- Supabase CLI para executar a stack local Supabase (`npx supabase start`).
+- Acesso à internet: banco de dados e autenticação ficam no Supabase (nuvem).
 
-## Preparação local
+Docker não é necessário. O `docker-compose.yml` continua disponível só para quem preferir rodar a API em container.
 
-O repositório já contém um `.env` local, que deve ser preservado e não versionado. Para usar os valores isolados de exemplo sem substituir esse arquivo, passe o arquivo de exemplo ao Compose. O script `setup_typerush.ps1` existente também configura um banco, mas é um fluxo independente do Compose.
+## Preparação
 
 Instale as dependências usando um ambiente virtual Python 3.12 ou superior dentro da faixa declarada:
 
@@ -22,34 +21,44 @@ py -3.14 -m venv .venv
 python -m pip install -r requirements_typerush.txt
 ```
 
-Suba o backend e o PostgreSQL:
+Depois, execute `Iniciar-TypeRush.bat`: ele sobe a API em `http://127.0.0.1:8001` (ou usa a API online, veja *Jogar online*) e abre o aplicativo. Para fazer manualmente, use dois terminais:
 
 ```powershell
-docker compose --env-file .env.example --env-file .env.supabase-local --project-name typerush-foundation up --build -d
+python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8001
 ```
-
-Quando o volume do banco estiver vazio, o Compose monta o schema SQL atual como script de inicialização do container PostgreSQL. Esse carregamento não atualiza volumes existentes. Aplique mudanças futuras por migrations Alembic/Supabase, não reaplicando o SQL inicial sobre dados existentes.
-
-Verifique `http://127.0.0.1:8001/api/v1/health` e a documentação OpenAPI em `http://127.0.0.1:8001/docs`.
-
-## Supabase local
-
-O backend usa a stack Supabase local para autenticação e perfis. Inicie-a na raiz do repositório:
-
-```powershell
-npx supabase start
-npx supabase test db
-```
-
-O arquivo `.env.supabase-local` contém o endpoint, a chave pública e o emissor JWT gerados/configurados para o Supabase local; ele é ignorado pelo Git e pode ser recriado a partir de `npx supabase status -o env`. O Compose combina esse arquivo com `.env.example`, preservando o `.env` existente. O endereço de conexão usado pelo container da API é `http://host.docker.internal:54321`; o emissor local do JWT continua sendo `http://127.0.0.1:54321/auth/v1`. As migrations em `supabase/migrations` criam o schema e ativam RLS no banco local. Os textos pt-BR de demonstração são inseridos por `npx supabase db query --file supabase/seed.sql`. Não execute migrations remotas sem revisar o schema de destino.
-
-O reset de senha está temporariamente simulado na tela de login com o código `123456`. A simulação valida a navegação, mas não envia e-mail nem altera a senha da conta Supabase.
-
-Para iniciar o cliente desktop em outro terminal:
 
 ```powershell
 python -m desktop.app.main
 ```
+
+Verifique `http://127.0.0.1:8001/api/v1/health` e a documentação OpenAPI em `http://127.0.0.1:8001/docs`.
+
+## Supabase
+
+Banco PostgreSQL, autenticação e regras de acesso (RLS) ficam no projeto Supabase **TypeRush**. O arquivo `.env.supabase` guarda apenas a URL do projeto e a chave publicável, que são públicas por definição; a segurança dos dados vem das políticas RLS. Nenhuma chave secreta (`service_role`) é usada pelo app.
+
+O schema é definido pelas migrations em `supabase/migrations`, já aplicadas no projeto. Mudanças novas devem virar uma nova migration nessa pasta antes de serem aplicadas. Os textos pt-BR de demonstração estão em `supabase/seed.sql`.
+
+As funções de salas e matchmaking ficam no schema `app_private`, que precisa estar listado em *Project Settings → Data API → Exposed schemas* no painel do Supabase.
+
+A stack local (`npx supabase start`, `supabase/config.toml`) continua possível para desenvolvimento isolado, trocando a URL e a chave em `.env.supabase`.
+
+## Jogar online (API na nuvem)
+
+Com a API rodando localmente, cada computador tem o próprio servidor e as corridas não se encontram. Para jogar com outras pessoas, todos precisam usar a mesma API publicada. O projeto já está pronto para o [Render](https://render.com) (plano gratuito, com suporte a WebSocket):
+
+1. Envie o projeto para um repositório no GitHub (pode ser privado).
+2. No Render, entre com a conta do GitHub e escolha **New → Blueprint**. Selecione o repositório e confirme. O arquivo `render.yaml` cria o serviço `typerush-api` a partir do `Dockerfile`, já com as variáveis do Supabase.
+3. Quando o deploy terminar, abra `https://<seu-servico>.onrender.com/api/v1/health`. A resposta deve ser `{"status":"ok", ...}`.
+4. Em `.env.supabase`, preencha `TYPERUSH_API_URL=https://<seu-servico>.onrender.com` e distribua esse arquivo para o grupo (ou faça commit).
+
+A partir daí, o `Iniciar-TypeRush.bat` não sobe mais a API local: ele conecta direto no servidor online. Para voltar ao modo local, deixe `TYPERUSH_API_URL` vazio.
+
+Observações:
+
+- No plano gratuito, o servidor dorme após 15 minutos sem uso e leva cerca de 1 minuto para acordar. Abra o app alguns minutos antes de apresentar.
+- A corrida fica na memória do servidor, então ele deve rodar com **uma instância só**. Um novo deploy ou o servidor dormindo encerra as corridas em andamento; contas, salas e histórico ficam no Supabase e não se perdem.
+- A imagem do servidor instala apenas `backend/requirements.txt`, sem as dependências do aplicativo desktop.
 
 ## Estrutura
 

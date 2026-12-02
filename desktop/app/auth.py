@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -12,6 +11,8 @@ import flet as ft
 import httpx
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from desktop.app.api_config import API_URL
+
 BACKGROUND = "#0B0D12"
 CARD = "#13151C"
 CARD_SOFT = "#101116"
@@ -20,8 +21,10 @@ MUTED = "#898D9A"
 VIOLET = "#9471FF"
 CYAN = "#42CAD4"
 FAINT = "#555967"
-API_URL = os.getenv("TYPERUSH_API_URL", "http://127.0.0.1:8001").rstrip("/")
 MOCK_RESET_CODE = "123456"
+# Hidden from the UI until they work for real: unfinished options confuse players.
+PASSWORD_RESET_AVAILABLE = False
+OAUTH_AVAILABLE = False
 
 
 class DesktopAuthSettings(BaseSettings):
@@ -29,7 +32,7 @@ class DesktopAuthSettings(BaseSettings):
     supabase_anon_key: str = ""
 
     model_config = SettingsConfigDict(
-        env_file=(".env", ".env.supabase-local"),
+        env_file=(".env", ".env.supabase"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -64,9 +67,7 @@ class DesktopAuthService:
 
     def _get_client(self) -> Any:
         if not self.url or not self.anon_key:
-            raise RuntimeError(
-                "Supabase local não está configurado. Inicie a stack e confira .env.supabase-local."
-            )
+            raise RuntimeError("Supabase não está configurado. Confira o arquivo .env.supabase.")
         if self._client is None:
             from supabase import create_client
 
@@ -171,9 +172,7 @@ class DesktopAuthService:
             existing = await client.get(f"{API_URL}/api/v1/users/me", headers=headers)
             if existing.is_success:
                 return existing.json()
-            fallback_username = (
-                f"{proposed[:22]}_{str(user.id).replace('-', '')[:6]}"
-            )
+            fallback_username = f"{proposed[:22]}_{str(user.id).replace('-', '')[:6]}"
             response = await client.post(
                 f"{API_URL}/api/v1/users/me",
                 headers=headers,
@@ -183,9 +182,7 @@ class DesktopAuthService:
                 existing = await client.get(f"{API_URL}/api/v1/users/me", headers=headers)
                 if existing.is_success:
                     return existing.json()
-                raise RuntimeError(
-                    "Não foi possível reservar um nome de usuário para este perfil."
-                )
+                raise RuntimeError("Não foi possível reservar um nome de usuário para este perfil.")
         response.raise_for_status()
         return response.json()
 
@@ -251,54 +248,58 @@ def build_auth_screen(
 
     email_field = text_field()
     email_field.keyboard_type = ft.KeyboardType.EMAIL
-    email_field.hint_text = "Enter your email address"
+    email_field.hint_text = "Digite seu e-mail"
     username_field = text_field()
-    username_field.hint_text = "3–30 letters, numbers or _"
+    username_field.hint_text = "3 a 30 letras, números ou _"
     username_field.visible = False
     display_name_field = text_field()
-    display_name_field.hint_text = "How should we call you?"
+    display_name_field.hint_text = "Como devemos chamar você?"
     display_name_field.visible = False
     password_field = text_field(password=True)
-    password_field.hint_text = "Enter your password"
+    password_field.hint_text = "Digite sua senha"
     confirm_field = text_field(password=True)
-    confirm_field.hint_text = "Confirm your password"
+    confirm_field.hint_text = "Confirme sua senha"
     confirm_field.visible = False
     recovery_token_field = text_field()
-    recovery_token_field.hint_text = "Demo code"
+    recovery_token_field.hint_text = "Código de verificação"
     recovery_token_field.max_length = len(MOCK_RESET_CODE)
     recovery_token_field.visible = False
     new_password_field = text_field(password=True)
-    new_password_field.hint_text = "New password (at least 8 characters)"
+    new_password_field.hint_text = "Nova senha (mínimo de 8 caracteres)"
     new_password_field.visible = False
     new_password_confirm_field = text_field(password=True)
-    new_password_confirm_field.hint_text = "Confirm your new password"
+    new_password_confirm_field.hint_text = "Confirme a nova senha"
     new_password_confirm_field.visible = False
 
     status = ft.Text("", size=10, color=MUTED, selectable=True)
-    title_text = ft.Text("Welcome back.", size=27, weight=ft.FontWeight.BOLD, color=TEXT)
+    title_text = ft.Text("Bem-vindo de volta.", size=27, weight=ft.FontWeight.BOLD, color=TEXT)
     subtitle_text = ft.Text(
-        "Your practice history is ready when you are.", size=10, color=MUTED
+        "Seu histórico de treinos está esperando por você.", size=10, color=MUTED
     )
     submit_button = ft.Button(
-        content=ft.Text("Sign in", size=11, color=TEXT, weight=ft.FontWeight.BOLD),
+        content=ft.Text("Entrar", size=11, color=TEXT, weight=ft.FontWeight.BOLD),
         bgcolor=VIOLET,
         color=TEXT,
         height=40,
         expand=True,
     )
-    switch_button = ft.TextButton(content=ft.Text("Create an account", size=9, color=VIOLET))
-    reset_button = ft.TextButton(content=ft.Text("Forgot password?", size=8, color=VIOLET))
+    switch_prompt = ft.Text("Novo no TypeRush?", size=8, color=MUTED)
+    switch_button = ft.TextButton(content=ft.Text("Criar conta", size=9, color=VIOLET))
+    reset_button = ft.TextButton(
+        content=ft.Text("Esqueceu a senha?", size=8, color=VIOLET),
+        visible=PASSWORD_RESET_AVAILABLE,
+    )
 
-    email_label = ft.Text("Email", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
+    email_label = ft.Text("E-mail", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
     username_label = ft.Text(
-        "Username", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
+        "Nome de usuário", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
     )
     display_name_label = ft.Text(
-        "Display name", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
+        "Nome de exibição", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
     )
-    password_label = ft.Text("Password", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
+    password_label = ft.Text("Senha", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
     confirm_label = ft.Text(
-        "Confirm password", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
+        "Confirmar senha", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
     )
 
     def set_mode(register: bool, *, resetting: bool = False) -> None:
@@ -307,20 +308,23 @@ def build_auth_screen(
         is_resetting = resetting
         reset_code_sent = False
         if resetting:
-            title_text.value = "Reset your password."
-            subtitle_text.value = "Enter your email and we’ll send a recovery code."
-            submit_label = "Send recovery code"
-            switch_label = "Back to sign in"
+            title_text.value = "Redefinir senha."
+            subtitle_text.value = "Informe seu e-mail para receber um código de recuperação."
+            submit_label = "Enviar código"
+            switch_label = "Voltar para o login"
+            switch_prompt.value = ""
         elif register:
-            title_text.value = "Create your account."
-            subtitle_text.value = "Create an account to save your progress and race with friends."
-            submit_label = "Create account"
-            switch_label = "Sign in"
+            title_text.value = "Crie sua conta."
+            subtitle_text.value = "Salve seu progresso e dispute corridas com amigos."
+            submit_label = "Criar conta"
+            switch_label = "Entrar"
+            switch_prompt.value = "Já tem conta?"
         else:
-            title_text.value = "Welcome back."
-            subtitle_text.value = "Your practice history is ready when you are."
-            submit_label = "Sign in"
-            switch_label = "Create an account"
+            title_text.value = "Bem-vindo de volta."
+            subtitle_text.value = "Seu histórico de treinos está esperando por você."
+            submit_label = "Entrar"
+            switch_label = "Criar conta"
+            switch_prompt.value = "Novo no TypeRush?"
         username_field.visible = register and not resetting
         username_label.visible = register and not resetting
         display_name_field.visible = register and not resetting
@@ -332,10 +336,10 @@ def build_auth_screen(
         new_password_confirm_field.visible = False
         password_field.visible = not resetting
         password_label.visible = not resetting
-        reset_button.visible = not register and not resetting
+        reset_button.visible = PASSWORD_RESET_AVAILABLE and not register and not resetting
         switch_button.visible = True
-        provider_row.visible = not resetting
-        provider_buttons.visible = not resetting
+        provider_row.visible = OAUTH_AVAILABLE and not resetting
+        provider_buttons.visible = OAUTH_AVAILABLE and not resetting
         submit_button.content = ft.Text(
             submit_label,
             size=11,
@@ -390,13 +394,13 @@ def build_auth_screen(
         is_submitting = True
         submit_button.disabled = True
         submit_button.content = ft.Text(
-            "Creating your account…"
+            "Criando sua conta…"
             if is_registering
-            else "Sending recovery code…"
+            else "Enviando código…"
             if is_resetting and not reset_code_sent
-            else "Updating password…"
+            else "Atualizando senha…"
             if is_resetting
-            else "Signing in…",
+            else "Entrando…",
             size=11,
             color=TEXT,
         )
@@ -410,18 +414,18 @@ def build_auth_screen(
                     new_password_field.visible = True
                     new_password_confirm_field.visible = True
                     submit_button.content = ft.Text(
-                        "Reset password", size=11, color=TEXT, weight=ft.FontWeight.BOLD
+                        "Redefinir senha", size=11, color=TEXT, weight=ft.FontWeight.BOLD
                     )
                     status.value = (
-                        f"Mock mode: use code {MOCK_RESET_CODE}. "
-                        "No email is sent and your Supabase password will not change."
+                        f"Modo de demonstração: use o código {MOCK_RESET_CODE}. "
+                        "Nenhum e-mail é enviado e a senha não é alterada."
                     )
                     status.color = CYAN
                 else:
                     recovery_token = (recovery_token_field.value or "").strip()
                     new_password = new_password_field.value or ""
                     if recovery_token != MOCK_RESET_CODE:
-                        status.value = "Código mock inválido. Use o código exibido acima."
+                        status.value = "Código inválido. Use o código exibido acima."
                         status.color = "#F29A9A"
                         return
                     if len(new_password) < 8:
@@ -434,9 +438,7 @@ def build_auth_screen(
                         return
                     set_mode(False)
                     password_field.value = ""
-                    status.value = (
-                        "Simulação concluída. A senha não foi gravada na conta Supabase."
-                    )
+                    status.value = "Simulação concluída. A senha não foi gravada na conta Supabase."
                     status.color = CYAN
                 return
             if is_registering:
@@ -461,13 +463,13 @@ def build_auth_screen(
             is_submitting = False
             submit_button.disabled = False
             submit_button.content = ft.Text(
-                "Create account"
+                "Criar conta"
                 if is_registering
-                else "Reset password"
+                else "Redefinir senha"
                 if is_resetting and reset_code_sent
-                else "Send recovery code"
+                else "Enviar código"
                 if is_resetting
-                else "Sign in",
+                else "Entrar",
                 size=11,
                 color=TEXT,
                 weight=ft.FontWeight.BOLD,
@@ -483,9 +485,7 @@ def build_auth_screen(
         page.update()
 
     submit_button.on_click = submit
-    switch_button.on_click = lambda _: set_mode(
-        not is_registering if not is_resetting else False
-    )
+    switch_button.on_click = lambda _: set_mode(not is_registering if not is_resetting else False)
     reset_button.on_click = show_reset_note
 
     brand = ft.Row(
@@ -523,15 +523,17 @@ def build_auth_screen(
             status,
             submit_button,
             provider_row := ft.Row(
+                visible=OAUTH_AVAILABLE,
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
                     ft.Container(expand=True, height=1, bgcolor=field_border),
-                    ft.Text("or continue with", size=8, color=FAINT),
+                    ft.Text("ou continue com", size=8, color=FAINT),
                     ft.Container(expand=True, height=1, bgcolor=field_border),
                 ],
             ),
             provider_buttons := ft.Row(
+                visible=OAUTH_AVAILABLE,
                 spacing=7,
                 controls=[
                     ft.Button(
@@ -585,9 +587,9 @@ def build_auth_screen(
     )
     showcase_copy = ft.Text(
         spans=[
-            ft.TextSpan("Typing is a skill. ", style=ft.TextStyle(color=CYAN)),
-            ft.TextSpan("Every race is a test. ", style=ft.TextStyle(color=TEXT)),
-            ft.TextSpan("Every improvement is progress.", style=ft.TextStyle(color="#555A66")),
+            ft.TextSpan("Digitar é uma habilidade. ", style=ft.TextStyle(color=CYAN)),
+            ft.TextSpan("Cada corrida é um teste. ", style=ft.TextStyle(color=TEXT)),
+            ft.TextSpan("Cada melhora é progresso.", style=ft.TextStyle(color="#555A66")),
         ],
         size=21,
         font_family="JetBrains Mono",
@@ -621,11 +623,11 @@ def build_auth_screen(
                 ft.Row(
                     spacing=3,
                     controls=[
-                        ft.Text("New to TypeRush?", size=8, color=MUTED),
+                        switch_prompt,
                         switch_button,
                         ft.Container(expand=True),
                         ft.TextButton(
-                            content=ft.Text("Continue as guest", size=8, color=MUTED),
+                            content=ft.Text("Continuar como visitante", size=8, color=MUTED),
                             on_click=lambda _: on_back(),
                         ),
                     ],
