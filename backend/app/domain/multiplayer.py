@@ -2,8 +2,18 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 from typerush_core.typing import TypingMetrics, TypingSession
+
+
+class RacePhase(StrEnum):
+    """Lifecycle of a race. Being a ``str`` it goes into JSON as plain text."""
+
+    WAITING_FOR_PLAYERS = "waiting_for_players"
+    COUNTDOWN = "countdown"
+    IN_GAME = "in_game"
+    COMPLETED = "completed"
 
 
 @dataclass
@@ -19,7 +29,7 @@ class MultiplayerRoom:
     room_id: str
     text: str
     players: dict[str, MultiplayerPlayer]
-    phase: str = "countdown"
+    phase: RacePhase = RacePhase.COUNTDOWN
     countdown_ends_at: float = 0.0
     started_at: float | None = None
 
@@ -39,7 +49,7 @@ class MultiplayerRoom:
             return "duplicate", None
         if sequence != player.last_sequence + 1:
             return "out_of_order", None
-        if self.phase != "in_game":
+        if self.phase is not RacePhase.IN_GAME:
             return "game_not_started", None
         if player.session.completed_at is not None:
             return "already_completed", None

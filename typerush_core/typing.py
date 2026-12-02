@@ -40,6 +40,9 @@ class TypingSession:
         if self.completed_at is not None:
             return self.metrics(now)
 
+        if len(self._buffer) >= len(self.target):
+            raise ValueError("The target text is already fully typed; correct it first.")
+
         if self.started_at is None:
             self.started_at = now
         expected = self.target[len(self._buffer)]

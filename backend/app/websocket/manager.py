@@ -8,8 +8,11 @@ from uuid import UUID
 
 from fastapi import WebSocket
 
-from backend.app.domain.multiplayer import MultiplayerPlayer, MultiplayerRoom
+from backend.app.domain.multiplayer import MultiplayerPlayer, MultiplayerRoom, RacePhase
 from typerush_core.typing import TypingSession
+
+_FULL_ROOM_COUNTDOWN = 3.0
+_WAIT_FOR_PLAYERS_COUNTDOWN = 10.0
 
 
 @dataclass
@@ -45,6 +48,9 @@ class MultiplayerManager:
             state.last_activity = time.monotonic()
             if state.game is None and len(state.sockets) >= 2:
                 now = time.time()
+                # Give missing players a short window to join instead of starting
+                # the race while they are still connecting.
+                everyone_here = set(member_ids) <= set(state.sockets)
                 state.game = MultiplayerRoom(
                     room_id=room_key,
                     text=text,
@@ -52,9 +58,18 @@ class MultiplayerManager:
                         member_id: MultiplayerPlayer(member_id, TypingSession(text))
                         for member_id in member_ids
                     },
-                    countdown_ends_at=now + 3.0,
+                    countdown_ends_at=now
+                    + (_FULL_ROOM_COUNTDOWN if everyone_here else _WAIT_FOR_PLAYERS_COUNTDOWN),
                 )
                 state.countdown_task = asyncio.create_task(self._countdown(room_key))
+            elif (
+                state.game is not None
+                and state.game.phase is RacePhase.COUNTDOWN
+                and set(state.game.players) <= set(state.sockets)
+            ):
+                state.game.countdown_ends_at = min(
+                    state.game.countdown_ends_at, time.time() + _FULL_ROOM_COUNTDOWN
+                )
 
         if old_socket is not None and old_socket is not websocket:
             try:
@@ -74,11 +89,11 @@ class MultiplayerManager:
                 return
             state.sockets.pop(user_key, None)
             state.last_activity = time.monotonic()
-            empty = not state.sockets
+            # The game stays in memory so a reconnecting player keeps their progress.
+            finished = self._finish_if_done(state)
         await self.broadcast(room_id, {"type": "player_disconnected", "user_id": user_key})
-        if empty:
-            # Keep the game in memory so the same process can restore it on reconnect.
-            return
+        if finished:
+            await self.broadcast(room_id, {"type": "match_completed"})
 
     async def handle_input(
         self,
@@ -128,13 +143,9 @@ class MultiplayerManager:
                 "corrected_errors": metrics.corrected_errors,
                 "completed": metrics.completed,
             }
-            all_complete = all(
-                player.session.completed_at is not None for player in game.players.values()
-            )
-            if metrics.completed and all_complete:
-                game.phase = "completed"
+            finished = metrics.completed and self._finish_if_done(state)
         await self.broadcast(room_id, event)
-        if metrics.completed and all_complete:
+        if finished:
             await self.broadcast(room_id, {"type": "match_completed"})
         return {"type": "input_accepted", "next_sequence": sequence + 1}
 
@@ -161,7 +172,7 @@ class MultiplayerManager:
                 "type": "snapshot",
                 "room_id": room_key,
                 "self_user_id": user_id,
-                "phase": game.phase if game else "waiting_for_players",
+                "phase": game.phase if game else RacePhase.WAITING_FOR_PLAYERS,
                 "text": game.text if game else fallback_text,
                 "countdown_ends_at": game.countdown_ends_at if game else None,
                 "connected_user_ids": connected_ids,
@@ -213,11 +224,33 @@ class MultiplayerManager:
         async with state.lock:
             if state.game is not game:
                 return
-            game.phase = "in_game"
+            game.phase = RacePhase.IN_GAME
             game.started_at = time.monotonic()
             for player in game.players.values():
                 player.session.started_at = game.started_at
         await self.broadcast(UUID(room_key), {"type": "race_started", "started_at": time.time()})
+
+    @staticmethod
+    def _finish_if_done(state: RoomConnections) -> bool:
+        """End the race once every player still connected has finished.
+
+        Players who never connected or left mid-race must not keep the match open forever.
+        Must be called while holding ``state.lock``.
+        """
+        game = state.game
+        if game is None or game.phase is not RacePhase.IN_GAME:
+            return False
+        finished_ids = {
+            user_id
+            for user_id, player in game.players.items()
+            if player.session.completed_at is not None
+        }
+        if not finished_ids:
+            return False
+        if all(user_id in finished_ids for user_id in game.players if user_id in state.sockets):
+            game.phase = RacePhase.COMPLETED
+            return True
+        return False
 
     @staticmethod
     def _players_snapshot(game: MultiplayerRoom, self_user_id: str) -> list[dict[str, Any]]:

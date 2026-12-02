@@ -1,0 +1,23 @@
+# Blueprint do Render: publica a API do TypeRush (HTTP + WebSocket) a partir do Dockerfile.
+# Os valores do Supabase são públicos (URL e chave publicável), os mesmos de .env.supabase.
+services:
+  - type: web
+    name: typerush-api
+    runtime: docker
+    plan: free
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    # A corrida fica na memória do servidor: manter uma única instância.
+    numInstances: 1
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: SUPABASE_URL
+        value: https://sbncnyhaaupgeuecpwhr.supabase.co
+      - key: SUPABASE_ANON_KEY
+        value: sb_publishable_eJ5_uYf0PV_K5_oQeEMc1A_E4Zfr7Cu
+      - key: SUPABASE_JWT_ISSUER
+        value: https://sbncnyhaaupgeuecpwhr.supabase.co/auth/v1

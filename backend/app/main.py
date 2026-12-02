@@ -19,6 +19,7 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     configure_logging(settings.log_level)
+
     async def cleanup_rooms() -> None:
         while True:
             await asyncio.sleep(60)

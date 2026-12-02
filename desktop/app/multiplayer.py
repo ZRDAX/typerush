@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
 import flet as ft
 
+from desktop.app.api_config import API_URL
 from desktop.app.services.multiplayer import MultiplayerConnection
 
 BACKGROUND = "#0B0D12"
@@ -17,7 +17,24 @@ TEXT = "#F2F3F7"
 MUTED = "#898D9A"
 VIOLET = "#9471FF"
 CYAN = "#42CAD4"
-API_URL = os.getenv("TYPERUSH_API_URL", "http://127.0.0.1:8001").rstrip("/")
+
+# Sequence resyncs are handled automatically by the connection and need no message.
+_SILENT_REJECTIONS = {"duplicate", "out_of_order"}
+_REJECTION_MESSAGES = {
+    "rate_limited": "Digitação rápida demais: algumas teclas foram ignoradas.",
+    "game_not_started": "Aguarde a largada para começar a digitar.",
+    "game_not_ready": "Aguarde a largada para começar a digitar.",
+    "already_completed": "Você já concluiu a corrida.",
+    "invalid_key": "Esse caractere não é aceito na corrida.",
+}
+_DEFAULT_REJECTION_MESSAGE = "Uma tecla não foi registrada. Continue digitando."
+
+
+def rejection_message(reason: str | None) -> str | None:
+    """Translate a server rejection code into a short message for the player."""
+    if reason in _SILENT_REJECTIONS:
+        return None
+    return _REJECTION_MESSAGES.get(reason or "", _DEFAULT_REJECTION_MESSAGE)
 
 
 async def build_multiplayer_race(
@@ -97,9 +114,7 @@ async def build_multiplayer_race(
             )
         if len(typed) < len(target):
             spans.append(
-                ft.TextSpan(
-                    text=target[len(typed) :], style=ft.TextStyle(color="#777481")
-                )
+                ft.TextSpan(text=target[len(typed) :], style=ft.TextStyle(color="#777481"))
             )
         target_view.spans = spans
 
@@ -253,7 +268,9 @@ async def build_multiplayer_race(
                         input_field.disabled = True
                         countdown.value = "Todos concluíram"
                     elif event_type == "input_rejected":
-                        status.value = f"Entrada não aceita: {event.get('reason', 'erro')}"
+                        message = rejection_message(event.get("reason"))
+                        if message is not None:
+                            status.value = message
                     page.update()
                     if focus_input:
                         await input_field.focus()
@@ -269,99 +286,104 @@ async def build_multiplayer_race(
                 await asyncio.sleep(min(2**retry, 8))
         if not exit_requested:
             status.value = "Não foi possível reconectar. Volte à sala e abra a partida novamente."
-            countdown.value = "Offline"
+            countdown.value = "Sem conexão"
             input_field.disabled = True
             page.update()
 
     race_screen = ft.Column(
-            expand=True,
-            scroll=ft.ScrollMode.AUTO,
-            spacing=20,
-            controls=[
-                ft.ResponsiveRow(
-                    columns=12,
-                    spacing=12,
-                    run_spacing=10,
+        expand=True,
+        scroll=ft.ScrollMode.AUTO,
+        spacing=20,
+        controls=[
+            ft.ResponsiveRow(
+                columns=12,
+                spacing=12,
+                run_spacing=10,
+                controls=[
+                    ft.Container(
+                        col={
+                            ft.ResponsiveRowBreakpoint.XS: 12,
+                            ft.ResponsiveRowBreakpoint.MD: 7,
+                        },
+                        content=ft.Column(
+                            spacing=4,
+                            controls=[
+                                ft.Text(
+                                    "TYPERUSH · PARTIDA",
+                                    color=CYAN,
+                                    size=12,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                                ft.Text(
+                                    "Corrida ao vivo",
+                                    color=TEXT,
+                                    size=28,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                            ],
+                        ),
+                    ),
+                    ft.Container(
+                        col={
+                            ft.ResponsiveRowBreakpoint.XS: 12,
+                            ft.ResponsiveRowBreakpoint.MD: 5,
+                        },
+                        alignment=ft.Alignment(1, 0),
+                        content=ft.Row(
+                            alignment=ft.MainAxisAlignment.END,
+                            controls=[
+                                countdown,
+                                ft.Button(
+                                    content=ft.Text("← Voltar às salas", color=TEXT),
+                                    on_click=exit_race,
+                                    bgcolor=CARD,
+                                    visible=on_exit is not None,
+                                ),
+                            ],
+                        ),
+                    ),
+                ],
+            ),
+            ft.Container(
+                padding=ft.Padding.symmetric(horizontal=28, vertical=24),
+                border=ft.Border.all(1, "#20222B"),
+                border_radius=20,
+                bgcolor=CARD,
+                content=ft.Column(
+                    spacing=18,
                     controls=[
-                        ft.Container(
-                            col={
-                                ft.ResponsiveRowBreakpoint.XS: 12,
-                                ft.ResponsiveRowBreakpoint.MD: 7,
-                            },
-                            content=ft.Column(
-                                spacing=4,
-                                controls=[
-                                    ft.Text(
-                                        "TYPERUSH · PARTIDA", color=CYAN, size=12,
-                                        weight=ft.FontWeight.BOLD,
-                                    ),
-                                    ft.Text(
-                                        "Corrida ao vivo", color=TEXT, size=28,
-                                        weight=ft.FontWeight.BOLD,
-                                    ),
-                                ],
-                            ),
+                        target_view,
+                        ft.ResponsiveRow(
+                            columns=12,
+                            controls=[ft.Container(col=12, content=input_field)],
                         ),
-                        ft.Container(
-                            col={
-                                ft.ResponsiveRowBreakpoint.XS: 12,
-                                ft.ResponsiveRowBreakpoint.MD: 5,
-                            },
-                            alignment=ft.Alignment(1, 0),
-                            content=ft.Row(
-                                alignment=ft.MainAxisAlignment.END,
-                                controls=[
-                                    countdown,
-                                    ft.Button(
-                                        content=ft.Text("← Lobby", color=TEXT),
-                                        on_click=exit_race,
-                                        bgcolor=CARD,
-                                        visible=on_exit is not None,
-                                    ),
-                                ],
-                            ),
-                        ),
+                        status,
                     ],
                 ),
-                ft.Container(
-                    padding=ft.Padding.symmetric(horizontal=28, vertical=24),
-                    border=ft.Border.all(1, "#20222B"),
-                    border_radius=20,
-                    bgcolor=CARD,
-                    content=ft.Column(
-                        spacing=18,
-                        controls=[
-                            target_view,
-                            ft.ResponsiveRow(
-                                columns=12,
-                                controls=[ft.Container(col=12, content=input_field)],
-                            ),
-                            status,
-                        ],
-                    ),
+            ),
+            ft.Container(
+                padding=ft.Padding.symmetric(horizontal=20, vertical=18),
+                border=ft.Border.all(1, "#20222B"),
+                border_radius=18,
+                bgcolor=CARD,
+                content=ft.Column(
+                    spacing=12,
+                    controls=[
+                        ft.Text(
+                            "PROGRESSO DOS JOGADORES",
+                            color=MUTED,
+                            size=12,
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                        progress_list,
+                    ],
                 ),
-                ft.Container(
-                    padding=ft.Padding.symmetric(horizontal=20, vertical=18),
-                    border=ft.Border.all(1, "#20222B"),
-                    border_radius=18,
-                    bgcolor=CARD,
-                    content=ft.Column(
-                        spacing=12,
-                        controls=[
-                            ft.Text(
-                                "PROGRESSO DOS JOGADORES", color=MUTED, size=12,
-                                weight=ft.FontWeight.BOLD,
-                            ),
-                            progress_list,
-                        ],
-                    ),
-                ),
-            ],
-        )
+            ),
+        ],
+    )
     if screen_host is not None:
         screen_host.content = race_screen
     else:
         page.add(race_screen)
     page.update()
     page.run_task(connect_and_listen)
-

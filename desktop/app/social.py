@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
 import flet as ft
-import httpx
 
+from desktop.app.api_config import API_URL
 from desktop.app.dashboard import build_navigation_sidebar, build_profile_chip
 from desktop.app.multiplayer import build_multiplayer_race
+from desktop.app.services.rooms import RoomsApi
 
 BACKGROUND = "#0B0D12"
 CARD = "#13151C"
@@ -21,51 +21,6 @@ MUTED = "#898D9A"
 VIOLET = "#9471FF"
 CYAN = "#42CAD4"
 GREEN = "#49D597"
-API_URL = os.getenv("TYPERUSH_API_URL", "http://127.0.0.1:8001").rstrip("/")
-
-
-class RoomsApi:
-    def __init__(self, access_token: str, api_url: str = API_URL) -> None:
-        self.access_token = access_token
-        self.api_url = api_url.rstrip("/")
-
-    async def request(
-        self,
-        method: str,
-        path: str,
-        *,
-        payload: dict[str, Any] | None = None,
-    ) -> Any:
-        try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                response = await client.request(
-                    method,
-                    f"{self.api_url}/api/v1{path}",
-                    headers={"Authorization": f"Bearer {self.access_token}"},
-                    json=payload,
-                )
-        except httpx.RequestError as exc:
-            raise RuntimeError("Não foi possível conectar à API TypeRush.") from exc
-        if response.is_error:
-            try:
-                detail = response.json().get("detail")
-            except (ValueError, AttributeError):
-                detail = None
-            messages = {
-                "room_full": "A sala está cheia.",
-                "room_not_found": "A sala não existe ou não está mais disponível.",
-                "room_requires_two_players": "São necessários pelo menos dois jogadores.",
-                "players_not_ready": "Todos os jogadores precisam estar prontos.",
-                "private_room_requires_code": "Esta sala exige um código de convite.",
-                "already_in_active_room": "Você já está em outra sala ativa.",
-                "already_in_matchmaking_queue": "Você já está na fila de partidas.",
-            }
-            if detail in messages:
-                raise RuntimeError(messages[detail])
-            raise RuntimeError("A operação da sala não foi concluída.")
-        if response.status_code == 204 or not response.content:
-            return None
-        return response.json()
 
 
 def build_rooms_screen(
@@ -79,15 +34,15 @@ def build_rooms_screen(
     on_settings: Callable[[], None] | None = None,
 ) -> ft.Row:
     page.padding = 0
-    api = RoomsApi(access_token)
+    api = RoomsApi(access_token, API_URL)
     rooms_list = ft.Column(spacing=10)
     public_rooms: list[dict[str, Any]] = []
     status = ft.Text("Carregando salas…", size=11, color=MUTED)
     status.size = 9
     room_status = ft.Text("", size=11, color=MUTED)
-    matchmaking_status = ft.Text("2-player matchmaking · Portuguese", size=10, color=MUTED)
+    matchmaking_status = ft.Text("Partida rápida · 2 jogadores · português", size=10, color=MUTED)
     matchmaking_timer = ft.Text(
-        "READY",
+        "PRONTO",
         size=38,
         color=TEXT,
         weight=ft.FontWeight.BOLD,
@@ -97,14 +52,14 @@ def build_rooms_screen(
         value=None, visible=False, color=VIOLET, bgcolor="#322E43", bar_height=4
     )
     matchmaking_button = ft.Button(
-        content=ft.Text("Take a seat", color=TEXT),
+        content=ft.Text("Buscar partida", color=TEXT),
         icon=ft.Icons.SEARCH,
         bgcolor=VIOLET,
         color=TEXT,
     )
     room_name = ft.TextField(
-        label="Room name",
-        value="Friday Night Sprint",
+        label="Nome da sala",
+        value="Corrida dos amigos",
         max_length=60,
         border_color="#343743",
         focused_border_color=CYAN,
@@ -113,7 +68,7 @@ def build_rooms_screen(
         dense=True,
     )
     invite_code = ft.TextField(
-        hint_text="Invite code",
+        hint_text="Código de convite",
         max_length=8,
         expand=True,
         border_color="#343743",
@@ -123,7 +78,7 @@ def build_rooms_screen(
         dense=True,
     )
     room_search = ft.TextField(
-        hint_text="Search rooms",
+        hint_text="Buscar salas",
         prefix_icon=ft.Icons.SEARCH,
         width=190,
         height=34,
@@ -134,9 +89,9 @@ def build_rooms_screen(
     )
     initial_width = float(page.width or page.window.width or 1440)
     room_search.width = 110 if initial_width < 600 else 190
-    private_room = ft.Switch(label="Private room", value=False, active_color=VIOLET)
+    private_room = ft.Switch(label="Sala privada", value=False, active_color=VIOLET)
     player_count = ft.Dropdown(
-        label="Players",
+        label="Jogadores",
         value="4",
         options=[ft.DropdownOption(key=str(size), text=str(size)) for size in (2, 4, 6, 8)],
         width=110,
@@ -157,11 +112,11 @@ def build_rooms_screen(
             return
         matchmaking_active = False
         matchmaking_started_at = None
-        matchmaking_button.content = ft.Text("Take a seat", color=TEXT)
+        matchmaking_button.content = ft.Text("Buscar partida", color=TEXT)
         matchmaking_button.icon = ft.Icons.SEARCH
         matchmaking_button.bgcolor = VIOLET
         matchmaking_progress.visible = False
-        matchmaking_timer.value = "READY"
+        matchmaking_timer.value = "PRONTO"
         try:
             await api.request("DELETE", "/matchmaking/queue")
         except RuntimeError as error:
@@ -170,7 +125,7 @@ def build_rooms_screen(
                 matchmaking_status.color = "#F29A9A"
         else:
             if not quiet:
-                matchmaking_status.value = "Search cancelled."
+                matchmaking_status.value = "Busca cancelada."
                 matchmaking_status.color = MUTED
         page.update()
 
@@ -195,7 +150,7 @@ def build_rooms_screen(
                 if queue.get("status") == "matched" and queue.get("room_id"):
                     matchmaking_active = False
                     matchmaking_progress.visible = False
-                    matchmaking_status.value = "Match found. Joining room…"
+                    matchmaking_status.value = "Partida encontrada. Entrando na sala…"
                     matchmaking_status.color = CYAN
                     matchmaking_button.disabled = True
                     page.update()
@@ -208,7 +163,7 @@ def build_rooms_screen(
                 )
                 minutes, seconds = divmod(elapsed, 60)
                 matchmaking_status.value = (
-                    f"Finding players · {minutes:02d}:{seconds:02d} · need 2 players"
+                    f"Procurando jogadores · {minutes:02d}:{seconds:02d} · precisa de 2 jogadores"
                 )
                 matchmaking_timer.value = f"{minutes:02d}:{seconds:02d}"
                 matchmaking_status.color = CYAN
@@ -239,10 +194,10 @@ def build_rooms_screen(
         matchmaking_active = True
         matchmaking_started_at = time.monotonic()
         matchmaking_progress.visible = True
-        matchmaking_button.content = ft.Text("Cancel search", color=TEXT)
+        matchmaking_button.content = ft.Text("Cancelar busca", color=TEXT)
         matchmaking_button.icon = ft.Icons.CLOSE
         matchmaking_button.bgcolor = "#353142"
-        matchmaking_status.value = "Finding players · 00:00 · need 2 players"
+        matchmaking_status.value = "Procurando jogadores · 00:00 · precisa de 2 jogadores"
         matchmaking_timer.value = "00:00"
         matchmaking_status.color = CYAN
         page.update()
@@ -304,7 +259,7 @@ def build_rooms_screen(
                                     weight=ft.FontWeight.BOLD,
                                 ),
                                 ft.Text(
-                                    f"Host {str(room['host_user_id'])[:8]}",
+                                    f"Anfitrião {str(room['host_user_id'])[:8]}",
                                     color=MUTED,
                                     size=8,
                                 ),
@@ -327,10 +282,10 @@ def build_rooms_screen(
                     ),
                     ft.Container(
                         expand=2,
-                        content=ft.Text("Waiting", size=9, color=GREEN),
+                        content=ft.Text("Aguardando", size=9, color=GREEN),
                     ),
                     ft.Button(
-                        content=ft.Text("Join", color=TEXT, size=9),
+                        content=ft.Text("Entrar", color=TEXT, size=9),
                         on_click=lambda _, item=room: page.run_task(
                             join_room, None, item["id"], None
                         ),
@@ -348,9 +303,9 @@ def build_rooms_screen(
             room for room in public_rooms if query in str(room.get("name", "")).casefold()
         ]
         status.value = (
-            f"{len(visible_rooms)} / {len(public_rooms)} rooms"
+            f"{len(visible_rooms)} / {len(public_rooms)} salas"
             if query
-            else f"{len(public_rooms)} rooms"
+            else f"{len(public_rooms)} salas"
         )
         if visible_rooms:
             rooms_list.controls = [room_card(room) for room in visible_rooms]
@@ -366,17 +321,17 @@ def build_rooms_screen(
                         controls=[
                             ft.Icon(ft.Icons.GROUPS_OUTLINED, size=30, color="#777C8A"),
                             ft.Text(
-                                "No open rooms match your search"
+                                "Nenhuma sala encontrada"
                                 if query
-                                else "No open rooms right now",
+                                else "Nenhuma sala aberta no momento",
                                 size=14,
                                 color=TEXT,
                                 text_align=ft.TextAlign.CENTER,
                             ),
                             ft.Text(
-                                "Try another room name."
+                                "Tente outro nome de sala."
                                 if query
-                                else "Start a quick match or create a room for your friends.",
+                                else "Busque uma partida rápida ou crie uma sala para seus amigos.",
                                 size=10,
                                 color=MUTED,
                                 text_align=ft.TextAlign.CENTER,
@@ -527,7 +482,7 @@ def build_rooms_screen(
                     ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
-                            ft.Text("TypeRush_ · PRIVATE ROOM", size=11, color=CYAN),
+                            ft.Text("TypeRush_ · SALA PRIVADA", size=11, color=CYAN),
                             ft.Button(
                                 content=ft.Text("← Sair para o lobby", color=TEXT),
                                 on_click=lambda _: page.run_task(leave_room),
@@ -725,12 +680,12 @@ def build_rooms_screen(
                 spacing=8,
                 controls=[
                     ft.Button(
-                        content=ft.Text("Cancel", size=10, color=MUTED),
+                        content=ft.Text("Cancelar", size=10, color=MUTED),
                         on_click=toggle_private_form,
                         bgcolor=CARD_SOFT,
                     ),
                     ft.Button(
-                        content=ft.Text("Create room", size=10, color=TEXT),
+                        content=ft.Text("Criar sala", size=10, color=TEXT),
                         on_click=create_room,
                         bgcolor=VIOLET,
                     ),
@@ -762,7 +717,7 @@ def build_rooms_screen(
                         spacing=1,
                         controls=[
                             ft.Text("MULTIPLAYER", size=8, color=CYAN),
-                            ft.Text("Lobby", size=18, color=TEXT, weight=ft.FontWeight.BOLD),
+                            ft.Text("Salas", size=18, color=TEXT, weight=ft.FontWeight.BOLD),
                         ],
                     ),
                     ft.Row(
@@ -799,7 +754,7 @@ def build_rooms_screen(
                                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                                 controls=[
                                                     ft.Text(
-                                                        "PUBLIC RACE",
+                                                        "PARTIDA RÁPIDA",
                                                         size=8,
                                                         color=CYAN,
                                                         weight=ft.FontWeight.BOLD,
@@ -813,13 +768,13 @@ def build_rooms_screen(
                                                                 border_radius=50,
                                                                 bgcolor=GREEN,
                                                             ),
-                                                            ft.Text("READY", size=8, color=MUTED),
+                                                            ft.Text("PRONTO", size=8, color=MUTED),
                                                         ],
                                                     ),
                                                 ],
                                             ),
                                             ft.Text(
-                                                "Next race leaves in",
+                                                "Tempo de busca",
                                                 size=10,
                                                 color=MUTED,
                                             ),
@@ -852,7 +807,7 @@ def build_rooms_screen(
                                                                     color=VIOLET,
                                                                 ),
                                                                 ft.Text(
-                                                                    "Create private room",
+                                                                    "Criar sala privada",
                                                                     size=10,
                                                                     color=TEXT,
                                                                     weight=ft.FontWeight.BOLD,
@@ -880,7 +835,7 @@ def build_rooms_screen(
                                         spacing=9,
                                         controls=[
                                             ft.Text(
-                                                "Join with a code",
+                                                "Entrar com código",
                                                 size=10,
                                                 color=TEXT,
                                                 weight=ft.FontWeight.BOLD,
@@ -891,7 +846,7 @@ def build_rooms_screen(
                                                     invite_code,
                                                     ft.Button(
                                                         content=ft.Text(
-                                                            "Join", size=10, color=TEXT
+                                                            "Entrar", size=10, color=TEXT
                                                         ),
                                                         on_click=lambda _: page.run_task(join_room),
                                                         bgcolor="#252832",
@@ -899,7 +854,7 @@ def build_rooms_screen(
                                                 ],
                                             ),
                                             ft.Text(
-                                                "Enter the 8-character invite code.",
+                                                "Digite o código de convite de 8 caracteres.",
                                                 size=8,
                                                 color=MUTED,
                                             ),
@@ -931,7 +886,7 @@ def build_rooms_screen(
                                             spacing=9,
                                             controls=[
                                                 ft.Text(
-                                                    "Open rooms",
+                                                    "Salas abertas",
                                                     size=14,
                                                     color=TEXT,
                                                     weight=ft.FontWeight.BOLD,
@@ -941,7 +896,7 @@ def build_rooms_screen(
                                         ),
                                         ft.IconButton(
                                             icon=ft.Icons.REFRESH,
-                                            tooltip="Refresh rooms",
+                                            tooltip="Atualizar salas",
                                             on_click=lambda _: page.run_task(refresh_rooms),
                                         ),
                                     ],
@@ -993,7 +948,7 @@ def build_rooms_screen(
                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                     controls=[
                                         ft.Text(
-                                            "Friends",
+                                            "Jogar com amigos",
                                             size=14,
                                             color=TEXT,
                                             weight=ft.FontWeight.BOLD,
@@ -1014,25 +969,19 @@ def build_rooms_screen(
                                                 color="#777C8A",
                                             ),
                                             ft.Text(
-                                                "No friends online",
+                                                "Convide seus amigos",
                                                 size=11,
                                                 color=TEXT,
                                                 text_align=ft.TextAlign.CENTER,
                                             ),
                                             ft.Text(
-                                                "Create a private room and share its invite code.",
+                                                "Crie uma sala privada e envie o código.",
                                                 size=9,
                                                 color=MUTED,
                                                 text_align=ft.TextAlign.CENTER,
                                             ),
                                         ],
                                     ),
-                                ),
-                                ft.Button(
-                                    content=ft.Text("Copy invite link", size=10, color=TEXT),
-                                    icon=ft.Icons.LINK,
-                                    disabled=True,
-                                    bgcolor="#252832",
                                 ),
                             ],
                         ),
