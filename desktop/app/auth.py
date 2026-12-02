@@ -1,0 +1,652 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+import flet as ft
+import httpx
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKGROUND = "#0B0D12"
+CARD = "#13151C"
+CARD_SOFT = "#101116"
+TEXT = "#F2F3F7"
+MUTED = "#898D9A"
+VIOLET = "#9471FF"
+CYAN = "#42CAD4"
+FAINT = "#555967"
+API_URL = os.getenv("TYPERUSH_API_URL", "http://127.0.0.1:8001").rstrip("/")
+MOCK_RESET_CODE = "123456"
+
+
+class DesktopAuthSettings(BaseSettings):
+    supabase_url: str = ""
+    supabase_anon_key: str = ""
+
+    model_config = SettingsConfigDict(
+        env_file=(".env", ".env.supabase-local"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+
+@dataclass(frozen=True)
+class AuthenticatedAccount:
+    profile: dict[str, Any]
+    access_token: str = field(repr=False)
+
+
+class DesktopAuthService:
+    """Supabase Auth client for the desktop app and its authenticated API calls."""
+
+    def __init__(self, settings: DesktopAuthSettings | None = None) -> None:
+        config = settings or DesktopAuthSettings()
+        self.url = self._desktop_url(config.supabase_url)
+        self.anon_key = config.supabase_anon_key
+        self._client: Any = None
+
+    @staticmethod
+    def _desktop_url(url: str) -> str:
+        if not url:
+            return ""
+        parsed = urlsplit(url)
+        if parsed.hostname == "host.docker.internal":
+            host = "127.0.0.1"
+            netloc = f"{host}:{parsed.port}" if parsed.port else host
+            return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+        return url.rstrip("/")
+
+    def _get_client(self) -> Any:
+        if not self.url or not self.anon_key:
+            raise RuntimeError(
+                "Supabase local não está configurado. Inicie a stack e confira .env.supabase-local."
+            )
+        if self._client is None:
+            from supabase import create_client
+
+            self._client = create_client(self.url, self.anon_key)
+        return self._client
+
+    async def sign_in(self, email: str, password: str) -> AuthenticatedAccount:
+        client = self._get_client()
+        response = await asyncio.to_thread(
+            client.auth.sign_in_with_password,
+            {"email": email, "password": password},
+        )
+        return await self._finish_auth(response, client, username_hint=None, display_name=None)
+
+    async def sign_up(
+        self,
+        *,
+        username: str,
+        display_name: str,
+        email: str,
+        password: str,
+    ) -> AuthenticatedAccount | None:
+        client = self._get_client()
+        response = await asyncio.to_thread(
+            client.auth.sign_up,
+            {
+                "email": email,
+                "password": password,
+                "options": {"data": {"username": username, "display_name": display_name}},
+            },
+        )
+        if response.session is None:
+            return None
+        return await self._finish_auth(
+            response,
+            client,
+            username_hint=username,
+            display_name=display_name,
+        )
+
+    async def sign_out(self) -> None:
+        if self._client is not None:
+            client, self._client = self._client, None
+            await asyncio.to_thread(client.auth.sign_out)
+
+    async def _finish_auth(
+        self,
+        response: Any,
+        client: Any,
+        *,
+        username_hint: str | None,
+        display_name: str | None,
+    ) -> AuthenticatedAccount:
+        session = response.session
+        user = response.user
+        if session is None or user is None or not session.access_token:
+            raise RuntimeError("A autenticação não retornou uma sessão válida.")
+
+        token = session.access_token
+        async with httpx.AsyncClient(timeout=8.0) as api:
+            headers = {"Authorization": f"Bearer {token}"}
+            response = await api.get(f"{API_URL}/api/v1/users/me", headers=headers)
+            if response.status_code == 404:
+                profile = await self._create_profile(
+                    api,
+                    headers,
+                    user,
+                    username_hint=username_hint,
+                    display_name=display_name,
+                )
+            else:
+                response.raise_for_status()
+                profile = response.json()
+
+        # Keep the authenticated SDK client in memory for this app session.
+        self._client = client
+        return AuthenticatedAccount(profile=profile, access_token=token)
+
+    async def _create_profile(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        user: Any,
+        *,
+        username_hint: str | None,
+        display_name: str | None,
+    ) -> dict[str, Any]:
+        metadata = user.user_metadata or {}
+        proposed = username_hint or metadata.get("username")
+        if not proposed:
+            email_prefix = (user.email or "player").split("@", maxsplit=1)[0]
+            clean_prefix = re.sub(r"[^A-Za-z0-9_]", "_", email_prefix).strip("_") or "player"
+            proposed = f"{clean_prefix[:22]}_{str(user.id).replace('-', '')[:6]}"
+        name = display_name or metadata.get("display_name") or proposed
+        response = await client.post(
+            f"{API_URL}/api/v1/users/me",
+            headers=headers,
+            json={"username": proposed, "display_name": name},
+        )
+        if response.status_code == 409:
+            # A parallel signup may have created the profile after our initial GET.
+            existing = await client.get(f"{API_URL}/api/v1/users/me", headers=headers)
+            if existing.is_success:
+                return existing.json()
+            fallback_username = (
+                f"{proposed[:22]}_{str(user.id).replace('-', '')[:6]}"
+            )
+            response = await client.post(
+                f"{API_URL}/api/v1/users/me",
+                headers=headers,
+                json={"username": fallback_username, "display_name": name},
+            )
+            if response.status_code == 409:
+                existing = await client.get(f"{API_URL}/api/v1/users/me", headers=headers)
+                if existing.is_success:
+                    return existing.json()
+                raise RuntimeError(
+                    "Não foi possível reservar um nome de usuário para este perfil."
+                )
+        response.raise_for_status()
+        return response.json()
+
+
+def _auth_error_message(error: Exception) -> str:
+    message = str(getattr(error, "message", error)).lower()
+    if "invalid login credentials" in message:
+        return "E-mail ou senha incorretos. Confira os dados e tente novamente."
+    if "already registered" in message or "user already exists" in message:
+        return (
+            "Este e-mail já foi cadastrado. Tente entrar; se o primeiro cadastro "
+            "foi interrompido, o perfil será concluído agora."
+        )
+    if "password" in message and ("weak" in message or "least" in message or "length" in message):
+        return "A senha não atende ao requisito de segurança do Supabase."
+    if "email" in message and ("invalid" in message or "format" in message):
+        return "Digite um endereço de e-mail válido."
+    if "connect" in message or "timeout" in message or "temporarily" in message:
+        return "Não foi possível conectar ao Supabase local. Confira se a stack está ativa."
+    if isinstance(error, httpx.HTTPStatusError):
+        return (
+            "A sessão foi criada, mas a API não conseguiu carregar o perfil. "
+            "Confira se a API está ativa."
+        )
+    if isinstance(error, RuntimeError):
+        return str(error)
+    return "Não foi possível concluir a autenticação. Tente novamente."
+
+
+def build_auth_screen(
+    page: ft.Page,
+    service: DesktopAuthService,
+    *,
+    on_back: Callable[[], None],
+    on_authenticated: Callable[[AuthenticatedAccount], Awaitable[None]],
+) -> ft.ResponsiveRow:
+    is_registering = False
+    is_resetting = False
+    reset_code_sent = False
+    is_submitting = False
+    page.padding = 0
+
+    field_bg = "#191B20"
+    field_border = "#292B32"
+
+    def text_field(*, password: bool = False) -> ft.TextField:
+        return ft.TextField(
+            password=password,
+            can_reveal_password=password,
+            autocorrect=False,
+            enable_suggestions=False,
+            capitalization=ft.TextCapitalization.NONE,
+            text_size=11,
+            height=40,
+            border_color=field_border,
+            focused_border_color=VIOLET,
+            bgcolor=field_bg,
+            color=TEXT,
+            cursor_color=CYAN,
+            border_radius=6,
+            content_padding=ft.Padding.symmetric(horizontal=11, vertical=9),
+        )
+
+    email_field = text_field()
+    email_field.keyboard_type = ft.KeyboardType.EMAIL
+    email_field.hint_text = "Enter your email address"
+    username_field = text_field()
+    username_field.hint_text = "3–30 letters, numbers or _"
+    username_field.visible = False
+    display_name_field = text_field()
+    display_name_field.hint_text = "How should we call you?"
+    display_name_field.visible = False
+    password_field = text_field(password=True)
+    password_field.hint_text = "Enter your password"
+    confirm_field = text_field(password=True)
+    confirm_field.hint_text = "Confirm your password"
+    confirm_field.visible = False
+    recovery_token_field = text_field()
+    recovery_token_field.hint_text = "Demo code"
+    recovery_token_field.max_length = len(MOCK_RESET_CODE)
+    recovery_token_field.visible = False
+    new_password_field = text_field(password=True)
+    new_password_field.hint_text = "New password (at least 8 characters)"
+    new_password_field.visible = False
+    new_password_confirm_field = text_field(password=True)
+    new_password_confirm_field.hint_text = "Confirm your new password"
+    new_password_confirm_field.visible = False
+
+    status = ft.Text("", size=10, color=MUTED, selectable=True)
+    title_text = ft.Text("Welcome back.", size=27, weight=ft.FontWeight.BOLD, color=TEXT)
+    subtitle_text = ft.Text(
+        "Your practice history is ready when you are.", size=10, color=MUTED
+    )
+    submit_button = ft.Button(
+        content=ft.Text("Sign in", size=11, color=TEXT, weight=ft.FontWeight.BOLD),
+        bgcolor=VIOLET,
+        color=TEXT,
+        height=40,
+        expand=True,
+    )
+    switch_button = ft.TextButton(content=ft.Text("Create an account", size=9, color=VIOLET))
+    reset_button = ft.TextButton(content=ft.Text("Forgot password?", size=8, color=VIOLET))
+
+    email_label = ft.Text("Email", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
+    username_label = ft.Text(
+        "Username", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
+    )
+    display_name_label = ft.Text(
+        "Display name", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
+    )
+    password_label = ft.Text("Password", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
+    confirm_label = ft.Text(
+        "Confirm password", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
+    )
+
+    def set_mode(register: bool, *, resetting: bool = False) -> None:
+        nonlocal is_registering, is_resetting, reset_code_sent
+        is_registering = register
+        is_resetting = resetting
+        reset_code_sent = False
+        if resetting:
+            title_text.value = "Reset your password."
+            subtitle_text.value = "Enter your email and we’ll send a recovery code."
+            submit_label = "Send recovery code"
+            switch_label = "Back to sign in"
+        elif register:
+            title_text.value = "Create your account."
+            subtitle_text.value = "Create an account to save your progress and race with friends."
+            submit_label = "Create account"
+            switch_label = "Sign in"
+        else:
+            title_text.value = "Welcome back."
+            subtitle_text.value = "Your practice history is ready when you are."
+            submit_label = "Sign in"
+            switch_label = "Create an account"
+        username_field.visible = register and not resetting
+        username_label.visible = register and not resetting
+        display_name_field.visible = register and not resetting
+        display_name_label.visible = register and not resetting
+        confirm_field.visible = register and not resetting
+        confirm_label.visible = register and not resetting
+        recovery_token_field.visible = False
+        new_password_field.visible = False
+        new_password_confirm_field.visible = False
+        password_field.visible = not resetting
+        password_label.visible = not resetting
+        reset_button.visible = not register and not resetting
+        switch_button.visible = True
+        provider_row.visible = not resetting
+        provider_buttons.visible = not resetting
+        submit_button.content = ft.Text(
+            submit_label,
+            size=11,
+            color=TEXT,
+            weight=ft.FontWeight.BOLD,
+        )
+        switch_button.content = ft.Text(switch_label, size=9, color=VIOLET)
+        status.value = ""
+        page.update()
+
+    async def submit(_: ft.ControlEvent) -> None:
+        nonlocal is_submitting, reset_code_sent
+        if is_submitting:
+            return
+        email = (email_field.value or "").strip()
+        password = password_field.value or ""
+        if not email or "@" not in email:
+            status.value = "Digite um e-mail válido."
+            status.color = "#F29A9A"
+            page.update()
+            return
+        if not password and not is_resetting:
+            status.value = "Digite sua senha."
+            status.color = "#F29A9A"
+            page.update()
+            return
+
+        if is_registering:
+            username = (username_field.value or "").strip()
+            display_name = (display_name_field.value or "").strip() or username
+            if len(display_name) > 60:
+                status.value = "O nome de exibição deve ter até 60 caracteres."
+                status.color = "#F29A9A"
+                page.update()
+                return
+            if not re.fullmatch(r"[A-Za-z0-9_]{3,30}", username):
+                status.value = "Use de 3 a 30 letras, números ou underline no nome de usuário."
+                status.color = "#F29A9A"
+                page.update()
+                return
+            if len(password) < 8:
+                status.value = "Use uma senha com pelo menos 8 caracteres."
+                status.color = "#F29A9A"
+                page.update()
+                return
+            if password != (confirm_field.value or ""):
+                status.value = "As senhas não coincidem."
+                status.color = "#F29A9A"
+                page.update()
+                return
+
+        is_submitting = True
+        submit_button.disabled = True
+        submit_button.content = ft.Text(
+            "Creating your account…"
+            if is_registering
+            else "Sending recovery code…"
+            if is_resetting and not reset_code_sent
+            else "Updating password…"
+            if is_resetting
+            else "Signing in…",
+            size=11,
+            color=TEXT,
+        )
+        status.value = ""
+        page.update()
+        try:
+            if is_resetting:
+                if not reset_code_sent:
+                    reset_code_sent = True
+                    recovery_token_field.visible = True
+                    new_password_field.visible = True
+                    new_password_confirm_field.visible = True
+                    submit_button.content = ft.Text(
+                        "Reset password", size=11, color=TEXT, weight=ft.FontWeight.BOLD
+                    )
+                    status.value = (
+                        f"Mock mode: use code {MOCK_RESET_CODE}. "
+                        "No email is sent and your Supabase password will not change."
+                    )
+                    status.color = CYAN
+                else:
+                    recovery_token = (recovery_token_field.value or "").strip()
+                    new_password = new_password_field.value or ""
+                    if recovery_token != MOCK_RESET_CODE:
+                        status.value = "Código mock inválido. Use o código exibido acima."
+                        status.color = "#F29A9A"
+                        return
+                    if len(new_password) < 8:
+                        status.value = "Use uma senha com pelo menos 8 caracteres."
+                        status.color = "#F29A9A"
+                        return
+                    if new_password != (new_password_confirm_field.value or ""):
+                        status.value = "As senhas não coincidem."
+                        status.color = "#F29A9A"
+                        return
+                    set_mode(False)
+                    password_field.value = ""
+                    status.value = (
+                        "Simulação concluída. A senha não foi gravada na conta Supabase."
+                    )
+                    status.color = CYAN
+                return
+            if is_registering:
+                account = await service.sign_up(
+                    username=username,
+                    display_name=display_name,
+                    email=email,
+                    password=password,
+                )
+                if account is None:
+                    status.value = "Conta criada. Confirme o e-mail e depois entre para continuar."
+                    status.color = CYAN
+                else:
+                    await on_authenticated(account)
+                return
+            account = await service.sign_in(email, password)
+            await on_authenticated(account)
+        except Exception as error:  # Never display tokens or private auth data.
+            status.value = _auth_error_message(error)
+            status.color = "#F29A9A"
+        finally:
+            is_submitting = False
+            submit_button.disabled = False
+            submit_button.content = ft.Text(
+                "Create account"
+                if is_registering
+                else "Reset password"
+                if is_resetting and reset_code_sent
+                else "Send recovery code"
+                if is_resetting
+                else "Sign in",
+                size=11,
+                color=TEXT,
+                weight=ft.FontWeight.BOLD,
+            )
+            page.update()
+
+    async def show_reset_note(_: ft.ControlEvent) -> None:
+        set_mode(False, resetting=True)
+
+    def show_provider_note(provider: str) -> None:
+        status.value = f"O login com {provider} ainda não está configurado no Supabase local."
+        status.color = MUTED
+        page.update()
+
+    submit_button.on_click = submit
+    switch_button.on_click = lambda _: set_mode(
+        not is_registering if not is_resetting else False
+    )
+    reset_button.on_click = show_reset_note
+
+    brand = ft.Row(
+        spacing=0,
+        controls=[
+            ft.Text("Type", size=16, color=TEXT, weight=ft.FontWeight.BOLD),
+            ft.Text("Rush", size=16, color=VIOLET, weight=ft.FontWeight.BOLD),
+            ft.Text("_", size=16, color=CYAN, weight=ft.FontWeight.BOLD),
+        ],
+    )
+    password_heading = ft.Row(
+        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+        controls=[password_label, reset_button],
+    )
+    form = ft.Column(
+        spacing=9,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        controls=[
+            title_text,
+            subtitle_text,
+            ft.Container(height=4),
+            username_label,
+            username_field,
+            display_name_label,
+            display_name_field,
+            email_label,
+            email_field,
+            password_heading,
+            password_field,
+            recovery_token_field,
+            new_password_field,
+            new_password_confirm_field,
+            confirm_label,
+            confirm_field,
+            status,
+            submit_button,
+            provider_row := ft.Row(
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Container(expand=True, height=1, bgcolor=field_border),
+                    ft.Text("or continue with", size=8, color=FAINT),
+                    ft.Container(expand=True, height=1, bgcolor=field_border),
+                ],
+            ),
+            provider_buttons := ft.Row(
+                spacing=7,
+                controls=[
+                    ft.Button(
+                        content=ft.Text("Google", size=9, color=TEXT),
+                        bgcolor=field_bg,
+                        color=TEXT,
+                        expand=True,
+                        height=35,
+                        on_click=lambda _: show_provider_note("Google"),
+                    ),
+                    ft.Button(
+                        content=ft.Text("Discord", size=9, color=TEXT),
+                        bgcolor=field_bg,
+                        color=TEXT,
+                        expand=True,
+                        height=35,
+                        on_click=lambda _: show_provider_note("Discord"),
+                    ),
+                ],
+            ),
+        ],
+    )
+
+    chart_rows = [
+        (0.82, "164"),
+        (0.64, "131"),
+        (0.47, "122"),
+        (0.34, "97"),
+        (0.22, "78"),
+        (0.12, "54"),
+    ]
+    chart = ft.Column(
+        spacing=12,
+        controls=[
+            ft.Row(
+                spacing=12,
+                controls=[
+                    ft.Text(f"0{index}", size=8, color=FAINT, width=20),
+                    ft.ProgressBar(
+                        value=value,
+                        expand=True,
+                        color=CYAN if index == 2 else "#30323A",
+                        bgcolor="#15171C",
+                        bar_height=2,
+                    ),
+                    ft.Text(score, size=8, color=CYAN if index == 2 else FAINT, width=28),
+                ],
+            )
+            for index, (value, score) in enumerate(chart_rows, start=1)
+        ],
+    )
+    showcase_copy = ft.Text(
+        spans=[
+            ft.TextSpan("Typing is a skill. ", style=ft.TextStyle(color=CYAN)),
+            ft.TextSpan("Every race is a test. ", style=ft.TextStyle(color=TEXT)),
+            ft.TextSpan("Every improvement is progress.", style=ft.TextStyle(color="#555A66")),
+        ],
+        size=21,
+        font_family="JetBrains Mono",
+        font_family_fallback=["Consolas", "monospace"],
+        max_lines=4,
+    )
+    showcase = ft.Column(
+        alignment=ft.MainAxisAlignment.CENTER,
+        spacing=38,
+        controls=[chart, showcase_copy],
+    )
+
+    left_panel = ft.Container(
+        col={
+            ft.ResponsiveRowBreakpoint.XS: 12,
+            ft.ResponsiveRowBreakpoint.MD: 6,
+            ft.ResponsiveRowBreakpoint.LG: 5,
+        },
+        padding=ft.Padding.only(left=52, right=52, top=30, bottom=24),
+        bgcolor="#101114",
+        border=ft.Border.only(right=ft.BorderSide(1, "#1D1F25")),
+        content=ft.Column(
+            expand=True,
+            spacing=0,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            controls=[
+                brand,
+                ft.Container(expand=True),
+                form,
+                ft.Container(expand=True),
+                ft.Row(
+                    spacing=3,
+                    controls=[
+                        ft.Text("New to TypeRush?", size=8, color=MUTED),
+                        switch_button,
+                        ft.Container(expand=True),
+                        ft.TextButton(
+                            content=ft.Text("Continue as guest", size=8, color=MUTED),
+                            on_click=lambda _: on_back(),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+    right_panel = ft.Container(
+        col={
+            ft.ResponsiveRowBreakpoint.XS: 12,
+            ft.ResponsiveRowBreakpoint.MD: 6,
+            ft.ResponsiveRowBreakpoint.LG: 7,
+        },
+        padding=ft.Padding.symmetric(horizontal=72, vertical=44),
+        bgcolor="#0C0D0F",
+        content=showcase,
+    )
+    return ft.ResponsiveRow(
+        expand=True,
+        columns=12,
+        spacing=0,
+        run_spacing=0,
+        controls=[left_panel, right_panel],
+    )
