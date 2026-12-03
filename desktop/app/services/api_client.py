@@ -32,8 +32,9 @@ class ApiClient:
         self,
         method: str,
         path: str,
-        access_token: str,
+        access_token: str | None,
         *,
+        params: dict[str, str] | None = None,
         payload: dict[str, Any] | None = None,
     ) -> Any:
         try:
@@ -41,7 +42,8 @@ class ApiClient:
                 response = await client.request(
                     method,
                     f"{self._api_url}{path}",
-                    headers={"Authorization": f"Bearer {access_token}"},
+                    headers=_auth_header(access_token),
+                    params=params,
                     json=payload,
                 )
         except httpx.RequestError as exc:
@@ -55,6 +57,10 @@ class ApiClient:
     def _error_message(self, detail: str | None) -> str:
         """Translate the API's error code into a message. Subclasses refine it."""
         return self.generic_error
+
+
+def _auth_header(access_token: str | None) -> dict[str, str]:
+    return {"Authorization": f"Bearer {access_token}"} if access_token else {}
 
 
 def _error_detail(response: httpx.Response) -> str | None:
