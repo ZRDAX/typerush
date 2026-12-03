@@ -4,6 +4,8 @@ from typing import Any
 
 import httpx
 
+from desktop.app.services.http import shared_client
+
 
 class ApiError(RuntimeError):
     """Error shown to the player when a call to the TypeRush API fails."""
@@ -38,14 +40,14 @@ class ApiClient:
         payload: dict[str, Any] | None = None,
     ) -> Any:
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                response = await client.request(
-                    method,
-                    f"{self._api_url}{path}",
-                    headers=_auth_header(access_token),
-                    params=params,
-                    json=payload,
-                )
+            response = await shared_client().request(
+                method,
+                f"{self._api_url}{path}",
+                headers=_auth_header(access_token),
+                params=params,
+                json=payload,
+                timeout=self.timeout_seconds,
+            )
         except httpx.RequestError as exc:
             raise ApiError("Não foi possível conectar à API TypeRush.") from exc
         if response.is_error:

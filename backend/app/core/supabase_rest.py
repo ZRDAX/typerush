@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 
 from backend.app.core.auth import CurrentUser
 from backend.app.core.config import Settings
+from backend.app.core.http import shared_client
 
 
 class SupabaseRest:
@@ -35,14 +36,13 @@ class SupabaseRest:
         headers = dict(self._headers)
         headers["Prefer"] = prefer
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.request(
-                    method,
-                    f"{self._base_url}/{table}",
-                    params=params,
-                    json=payload,
-                    headers=headers,
-                )
+            response = await shared_client().request(
+                method,
+                f"{self._base_url}/{table}",
+                params=params,
+                json=payload,
+                headers=headers,
+            )
         except httpx.RequestError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -81,12 +81,11 @@ class SupabaseRest:
         headers["Content-Profile"] = "app_private"
         headers["Prefer"] = "return=representation"
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.post(
-                    f"{self._base_url}/rpc/{function}",
-                    json=payload,
-                    headers=headers,
-                )
+            response = await shared_client().post(
+                f"{self._base_url}/rpc/{function}",
+                json=payload,
+                headers=headers,
+            )
         except httpx.RequestError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -157,12 +156,11 @@ class SupabasePublicRest:
 
     async def get(self, table: str, *, params: dict[str, str]) -> Any:
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.get(
-                    f"{self._base_url}/{table}",
-                    params=params,
-                    headers=self._headers,
-                )
+            response = await shared_client().get(
+                f"{self._base_url}/{table}",
+                params=params,
+                headers=self._headers,
+            )
         except httpx.RequestError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

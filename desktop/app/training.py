@@ -49,6 +49,7 @@ async def build_training(page: ft.Page) -> None:
     wpm_samples: list[float] = []
     last_sample_at: float | None = None
     auth_service = DesktopAuthService()
+    page.run_task(auth_service.prepare)
     account_api = AccountApi(API_URL)
     authenticated_account: AuthenticatedAccount | None = None
     result_save_started = False
@@ -542,13 +543,13 @@ async def build_training(page: ft.Page) -> None:
         logout_button.visible = True
         status_text.value = f"Conectado como @{account.profile.get('username', 'jogador')}."
         status_text.color = CYAN
+        # O painel abre na hora; as preferências chegam logo depois.
+        restore_dashboard()
         try:
             saved_preferences = await account_api.get_settings(account.access_token)
         except RuntimeError:
-            pass
-        else:
-            apply_preferences(saved_preferences)
-        restore_dashboard()
+            return
+        apply_preferences(saved_preferences)
 
     async def save_solo_session(metrics: TypingMetrics) -> None:
         if authenticated_account is None or text_record is None or session_id is None:

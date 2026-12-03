@@ -11,6 +11,7 @@ from backend.app.api.routes.rooms import router as rooms_router
 from backend.app.api.routes.texts import router as texts_router
 from backend.app.api.routes.users import router as users_router
 from backend.app.core.config import get_settings
+from backend.app.core.http import close_shared_client
 from backend.app.core.logging import configure_logging
 from backend.app.websocket.manager import multiplayer_manager
 
@@ -35,6 +36,7 @@ async def lifespan(_: FastAPI):
             await cleanup_task
         except asyncio.CancelledError:
             pass
+        await close_shared_client()
 
 
 app = FastAPI(

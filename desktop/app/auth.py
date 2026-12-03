@@ -12,6 +12,7 @@ import httpx
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from desktop.app.api_config import API_URL
+from desktop.app.services.http import WAKE_UP_SECONDS, shared_client, wake_up_server
 
 BACKGROUND = "#0B0D12"
 CARD = "#13151C"
@@ -27,6 +28,8 @@ GOOD = "#69D4A3"
 # app monta um endereço interno com este domínio, que nunca recebe mensagens.
 USERNAME_EMAIL_DOMAIN = "players.typerush.app"
 USERNAME_PATTERN = r"[A-Za-z0-9_]{3,30}"
+# Depois disso o login avisa que o servidor está acordando.
+SLOW_SECONDS = 4.0
 
 
 class DesktopAuthSettings(BaseSettings):
@@ -76,6 +79,18 @@ class DesktopAuthService:
             self._client = create_client(self.url, self.anon_key)
         return self._client
 
+    async def prepare(self) -> None:
+        """Adianta o que o login precisa: carregar o SDK e acordar o servidor.
+
+        Roda em segundo plano assim que o app abre, então a espera do servidor
+        gratuito acontece enquanto o jogador digita usuário e senha.
+        """
+        try:
+            await asyncio.to_thread(self._get_client)
+        except Exception:  # Sem Supabase configurado o login mostra o erro depois.
+            pass
+        await wake_up_server(API_URL)
+
     @staticmethod
     def login_email(identifier: str) -> str:
         """E-mail usado no Supabase Auth para um nome de usuário.
@@ -88,7 +103,7 @@ class DesktopAuthService:
         return f"{identifier.lower()}@{USERNAME_EMAIL_DOMAIN}"
 
     async def sign_in(self, identifier: str, password: str) -> AuthenticatedAccount:
-        client = self._get_client()
+        client = await asyncio.to_thread(self._get_client)
         response = await asyncio.to_thread(
             client.auth.sign_in_with_password,
             {"email": self.login_email(identifier), "password": password},
@@ -102,7 +117,7 @@ class DesktopAuthService:
         display_name: str,
         password: str,
     ) -> AuthenticatedAccount | None:
-        client = self._get_client()
+        client = await asyncio.to_thread(self._get_client)
         response = await asyncio.to_thread(
             client.auth.sign_up,
             {
@@ -140,20 +155,22 @@ class DesktopAuthService:
 
         token = session.access_token
         # O servidor gratuito pode estar acordando: a primeira resposta leva até 1 minuto.
-        async with httpx.AsyncClient(timeout=60.0) as api:
-            headers = {"Authorization": f"Bearer {token}"}
-            response = await api.get(f"{API_URL}/api/v1/users/me", headers=headers)
-            if response.status_code == 404:
-                profile = await self._create_profile(
-                    api,
-                    headers,
-                    user,
-                    username_hint=username_hint,
-                    display_name=display_name,
-                )
-            else:
-                response.raise_for_status()
-                profile = response.json()
+        api = shared_client()
+        headers = {"Authorization": f"Bearer {token}"}
+        response = await api.get(
+            f"{API_URL}/api/v1/users/me", headers=headers, timeout=WAKE_UP_SECONDS
+        )
+        if response.status_code == 404:
+            profile = await self._create_profile(
+                api,
+                headers,
+                user,
+                username_hint=username_hint,
+                display_name=display_name,
+            )
+        else:
+            response.raise_for_status()
+            profile = response.json()
 
         # Keep the authenticated SDK client in memory for this app session.
         self._client = client
@@ -435,6 +452,17 @@ def build_auth_screen(
             ],
         )
         page.update()
+
+        async def warn_if_slow() -> None:
+            # Passou de alguns segundos: quase sempre é o servidor gratuito acordando.
+            await asyncio.sleep(SLOW_SECONDS)
+            if not is_submitting:
+                return
+            status.value = "Acordando o servidor… o primeiro acesso do dia pode levar até 1 minuto."
+            status.visible = True
+            page.update()
+
+        slow_warning = asyncio.create_task(warn_if_slow())
         try:
             if is_registering:
                 account = await service.sign_up(
@@ -459,6 +487,9 @@ def build_auth_screen(
                 banner_text.value = message
             banner.visible = True
         finally:
+            slow_warning.cancel()
+            if status.value and status.value.startswith("Acordando"):
+                status.visible = False
             is_submitting = False
             submit_button.disabled = False
             submit_button.content = button_text("Criar conta" if is_registering else "Entrar")

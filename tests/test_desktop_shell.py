@@ -14,7 +14,9 @@ def test_desktop_shell_builds_its_first_view() -> None:
 
     assert page.title == "TypeRush · Treino"
     assert page.add.call_count == 1
-    assert page.run_task.call_count == 2
+    # Acordar o servidor em segundo plano já na abertura, além das tarefas da tela.
+    assert page.run_task.call_count == 3
+    assert any(call.args[0].__name__ == "prepare" for call in page.run_task.call_args_list)
     assert page.window.width == 1440
     assert page.window.height == 900
     assert page.window.min_width == 720

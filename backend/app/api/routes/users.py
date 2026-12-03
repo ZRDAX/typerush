@@ -1,3 +1,4 @@
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -218,18 +219,21 @@ async def list_solo_sessions(
 async def get_player_stats(user: UserDep, settings: SettingsDep) -> PlayerStatsRead:
     """Resumo do perfil: médias, recordes, evolução recente e posição no ranking."""
     rest = _rest(settings, user)
-    rows = await rest.request(
-        "GET",
-        "solo_sessions",
-        params={
-            "user_id": f"eq.{user.id}",
-            "select": "net_wpm,accuracy,elapsed_seconds,difficulty,created_at",
-            "order": "created_at.desc",
-            "limit": "1000",
-        },
+    # As duas consultas são independentes: em paralelo, o perfil abre na metade do tempo.
+    rows, ranking = await asyncio.gather(
+        rest.request(
+            "GET",
+            "solo_sessions",
+            params={
+                "user_id": f"eq.{user.id}",
+                "select": "net_wpm,accuracy,elapsed_seconds,difficulty,created_at",
+                "order": "created_at.desc",
+                "limit": "1000",
+            },
+        ),
+        fetch_leaderboard(rest, limit=1),
     )
     stats = PlayerStats.from_sessions(rows or [])
-    ranking = await fetch_leaderboard(rest, limit=1)
     own = next((entry for entry in ranking if entry.is_self), None)
     return PlayerStatsRead(
         sessions=stats.sessions,
