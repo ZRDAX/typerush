@@ -12,8 +12,12 @@ from typerush_core.typing import TypingMetrics, TypingSession
 from .auth import AuthenticatedAccount, DesktopAuthService, build_auth_screen
 from .caret import caret_renderer
 from .dashboard import build_dashboard
+from .profile import ProfileScreen
+from .ranking import RankingScreen
 from .results import TrainingResultScreen
+from .screen import Navigation
 from .services.account import AccountApi
+from .services.stats import StatsApi
 from .settings import build_settings_screen
 from .social import build_rooms_screen
 
@@ -389,6 +393,8 @@ async def build_training(page: ft.Page) -> None:
             on_rooms=lambda: page.run_task(open_rooms),
             on_settings=lambda: page.run_task(open_settings),
             on_logout=lambda: page.run_task(log_out),
+            on_ranking=lambda: page.run_task(open_ranking),
+            on_profile=lambda: page.run_task(open_profile),
         )
         screen_host.content = dashboard
         page.title = "TypeRush · Painel"
@@ -413,6 +419,8 @@ async def build_training(page: ft.Page) -> None:
             on_rooms=lambda: page.run_task(open_rooms),
             on_settings=lambda: page.run_task(open_settings),
             on_logout=lambda: page.run_task(log_out),
+            on_ranking=lambda: page.run_task(open_ranking),
+            on_profile=lambda: page.run_task(open_profile),
         )
         page.update()
 
@@ -443,6 +451,8 @@ async def build_training(page: ft.Page) -> None:
             on_back=restore_dashboard,
             on_practice=restore_training,
             on_rooms=lambda: page.run_task(open_rooms),
+            on_ranking=lambda: page.run_task(open_ranking),
+            on_profile=lambda: page.run_task(open_profile),
             on_preferences_changed=apply_preferences,
         )
         page.update()
@@ -459,9 +469,68 @@ async def build_training(page: ft.Page) -> None:
             on_back=restore_dashboard,
             on_practice=restore_training,
             on_settings=lambda: page.run_task(open_settings),
+            on_ranking=lambda: page.run_task(open_ranking),
+            on_profile=lambda: page.run_task(open_profile),
         )
         page.title = "TypeRush · Salas"
         page.update()
+
+    def navigation() -> Navigation:
+        return Navigation(
+            on_home=restore_dashboard,
+            on_practice=restore_training,
+            on_rooms=lambda: page.run_task(open_rooms),
+            on_ranking=lambda: page.run_task(open_ranking),
+            on_profile=lambda: page.run_task(open_profile),
+            on_settings=lambda: page.run_task(open_settings),
+        )
+
+    async def open_ranking(period: str = "all") -> None:
+        if screen_host is None or authenticated_account is None:
+            await open_account()
+            return
+        account = authenticated_account
+
+        def ranking_screen(**state: Any) -> RankingScreen:
+            return RankingScreen(
+                account.profile,
+                navigation(),
+                period=period,
+                on_period=lambda chosen: page.run_task(open_ranking, chosen),
+                **state,
+            )
+
+        page.padding = 24
+        loading = ranking_screen(entries=None)
+        shown = loading.show(page, screen_host)
+        page.update()
+        try:
+            entries = await StatsApi(account.access_token, API_URL).leaderboard(period=period)
+        except RuntimeError as error:
+            result = ranking_screen(entries=None, error=str(error))
+        else:
+            result = ranking_screen(entries=entries)
+        if screen_host.content is shown and authenticated_account is account:
+            result.show(page, screen_host)
+            page.update()
+
+    async def open_profile() -> None:
+        if screen_host is None or authenticated_account is None:
+            await open_account()
+            return
+        account = authenticated_account
+        page.padding = 24
+        shown = ProfileScreen(account.profile, navigation(), stats=None).show(page, screen_host)
+        page.update()
+        try:
+            stats = await StatsApi(account.access_token, API_URL).player_stats()
+        except RuntimeError as error:
+            result = ProfileScreen(account.profile, navigation(), stats=None, error=str(error))
+        else:
+            result = ProfileScreen(account.profile, navigation(), stats=stats)
+        if screen_host.content is shown and authenticated_account is account:
+            result.show(page, screen_host)
+            page.update()
 
     async def handle_authenticated(account: AuthenticatedAccount) -> None:
         nonlocal authenticated_account

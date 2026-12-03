@@ -32,6 +32,8 @@ def build_rooms_screen(
     on_back: Callable[[], None],
     on_practice: Callable[[], None] | None = None,
     on_settings: Callable[[], None] | None = None,
+    on_ranking: Callable[[], None] | None = None,
+    on_profile: Callable[[], None] | None = None,
 ) -> ft.Row:
     page.padding = 0
     api = RoomsApi(access_token, API_URL)
@@ -659,6 +661,8 @@ def build_rooms_screen(
             on_back=on_back,
             on_practice=on_practice,
             on_settings=on_settings,
+            on_ranking=on_ranking,
+            on_profile=on_profile,
         )
         page.title = "TypeRush · Salas"
         page.update()
@@ -1008,6 +1012,8 @@ def build_rooms_screen(
         on_home=lambda: page.run_task(exit_lobby),
         on_practice=on_practice,
         on_rooms=lambda: page.run_task(refresh_rooms),
+        on_ranking=on_ranking,
+        on_profile=on_profile,
         on_settings=on_settings,
     )
     return ft.Row(

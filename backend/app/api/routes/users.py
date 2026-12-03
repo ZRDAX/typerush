@@ -2,7 +2,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from backend.app.api.routes.leaderboard import fetch_leaderboard
 from backend.app.api.schemas import (
+    PlayerStatsRead,
     ProfileCreate,
     ProfilePatch,
     SoloTrainingSessionCreate,
@@ -14,6 +16,7 @@ from backend.app.api.schemas import (
 from backend.app.core.auth import CurrentUser, get_current_user
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.supabase_rest import SupabaseRest
+from backend.app.domain.stats import PlayerStats
 
 router = APIRouter(prefix="/users/me", tags=["users"])
 _PROFILE_FIELDS = "id,username,email,display_name,avatar_url,created_at,updated_at"
@@ -205,3 +208,32 @@ async def list_solo_sessions(
         },
     )
     return [SoloTrainingSessionRead.model_validate(row) for row in rows]
+
+
+@router.get("/stats", response_model=PlayerStatsRead)
+async def get_player_stats(user: UserDep, settings: SettingsDep) -> PlayerStatsRead:
+    """Resumo do perfil: médias, recordes, evolução recente e posição no ranking."""
+    rest = _rest(settings, user)
+    rows = await rest.request(
+        "GET",
+        "solo_sessions",
+        params={
+            "user_id": f"eq.{user.id}",
+            "select": "net_wpm,accuracy,elapsed_seconds,difficulty",
+            "order": "created_at.desc",
+            "limit": "1000",
+        },
+    )
+    stats = PlayerStats.from_sessions(rows or [])
+    ranking = await fetch_leaderboard(rest, limit=1)
+    own = next((entry for entry in ranking if entry.is_self), None)
+    return PlayerStatsRead(
+        sessions=stats.sessions,
+        best_wpm=stats.best_wpm,
+        avg_wpm=stats.avg_wpm,
+        avg_accuracy=stats.avg_accuracy,
+        total_seconds=stats.total_seconds,
+        recent_wpm=list(stats.recent_wpm),
+        best_by_difficulty=stats.best_by_difficulty,
+        global_rank=own.rank if own else None,
+    )

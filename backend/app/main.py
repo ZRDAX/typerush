@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from backend.app.api.routes.health import router as health_router
+from backend.app.api.routes.leaderboard import router as leaderboard_router
 from backend.app.api.routes.matchmaking import router as matchmaking_router
 from backend.app.api.routes.multiplayer import router as multiplayer_router
 from backend.app.api.routes.rooms import router as rooms_router
@@ -49,4 +50,5 @@ app.include_router(users_router, prefix="/api/v1")
 app.include_router(texts_router, prefix="/api/v1")
 app.include_router(rooms_router, prefix="/api/v1")
 app.include_router(matchmaking_router, prefix="/api/v1")
+app.include_router(leaderboard_router, prefix="/api/v1")
 app.include_router(multiplayer_router)

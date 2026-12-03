@@ -45,14 +45,16 @@ Ordem sugerida: 1 → 2 → 3 → 4 → 5, seguindo o caminho de uma tecla digit
 | Personalizar o cursor e preferências | Ajustes | `CaretRenderer` e subclasses, `AccountApi` | 4, 5 |
 | Criar e entrar em salas com código | Salas | `RoomsApi`, rotas de salas | 3, 4 |
 | Corrida em tempo real (2 a 8 jogadores) | Corrida | `MultiplayerManager`, `MultiplayerRoom`, `MultiplayerConnection` | 2, 4 |
+| Ranking dos treinos (hoje, semana, sempre) | Ranking | `RankingScreen`, `StatsApi`, função `leaderboard` no banco | 3, 4, 5 |
+| Perfil com estatísticas e evolução | Perfil | `ProfileScreen`, `PlayerStats`, `StatsApi` | 3, 4, 5 |
 
 ### Requisitos não funcionais
 
 | Requisito | Como foi atendido | Parte |
 |---|---|---|
-| Estável, sem travamentos | Motor recusa entradas inválidas; corrida termina mesmo se alguém cair; reconexão mantém o progresso; 43 testes automáticos | 1, 2 |
+| Estável, sem travamentos | Motor recusa entradas inválidas; corrida termina mesmo se alguém cair; reconexão mantém o progresso; 63 testes automáticos | 1, 2 |
 | Interface clara e minimalista | Tema escuro, poucas cores, tudo em português, funções inacabadas escondidas, layout que se adapta à janela | 5 |
-| Seguro | Senha fica no Supabase Auth; token verificado na API; RLS faz cada usuário ver só os próprios dados | 3 |
+| Seguro | Senha fica no Supabase Auth; token verificado na API; RLS faz cada usuário ver só os próprios dados; o ranking só expõe o resumo de cada jogador, nunca os treinos | 3 |
 | Justo na competição | Métricas da corrida calculadas no servidor, não no app do jogador | 2 |
 
 ---
@@ -111,8 +113,13 @@ classDiagram
     class RoomsApi {
         #_error_message(detail) str
     }
+    class StatsApi {
+        +leaderboard(period)
+        +player_stats()
+    }
     ApiClient <|-- AccountApi
     ApiClient <|-- RoomsApi
+    ApiClient <|-- StatsApi
 
     class Screen {
         <<abstract>>
@@ -122,6 +129,19 @@ classDiagram
     }
     class TrainingResultScreen
     Screen <|-- TrainingResultScreen
+    class FramedScreen {
+        <<abstract>>
+        +build() Control
+        #_body()* Control
+    }
+    Screen <|-- FramedScreen
+    FramedScreen <|-- RankingScreen
+    FramedScreen <|-- ProfileScreen
+
+    class PlayerStats {
+        <<frozen dataclass>>
+        +from_sessions(rows)$ PlayerStats
+    }
 
     class CaretRenderer {
         <<abstract>>
@@ -143,11 +163,11 @@ classDiagram
 | Exceções próprias do domínio | `ValueError` ao digitar além do texto ou criar sessão vazia | 1 |
 | Composição | `MultiplayerRoom` tem jogadores; cada `MultiplayerPlayer` tem uma `TypingSession` | 2 |
 | Enumeração | `RacePhase` substitui strings soltas como `"in_game"` | 2 |
-| Herança | `APIModel` → todos os modelos da API; `ApiClient` → `AccountApi`, `RoomsApi` | 3, 4 |
+| Herança | `APIModel` → todos os modelos da API; `ApiClient` → `AccountApi`, `RoomsApi`, `StatsApi`; `Screen` → `FramedScreen` → `RankingScreen`, `ProfileScreen` | 3, 4, 5 |
 | Polimorfismo | `RoomsApi._error_message` sobrescreve o da base; cada `CaretRenderer` desenha o cursor de um jeito | 4, 5 |
-| Classe abstrata | `Screen` e `CaretRenderer` (`ABC` + `@abstractmethod`) | 5 |
-| Template Method | `CaretRenderer.render` fixa a ordem; as subclasses só implementam `_caret`; `TextGenerator.generate` sorteia e as subclasses só implementam `_is_complete` e `_compose` | 1, 5 |
-| Factory | `caret_renderer("block")` e `text_generator("hard")` devolvem o objeto certo; `MultiplayerConnection.open()` | 1, 4, 5 |
+| Classe abstrata | `Screen`, `FramedScreen` e `CaretRenderer` (`ABC` + `@abstractmethod`) | 5 |
+| Template Method | `CaretRenderer.render` fixa a ordem; as subclasses só implementam `_caret`; `TextGenerator.generate` sorteia e as subclasses só implementam `_is_complete` e `_compose`; `FramedScreen.build` monta a moldura e as telas só implementam `_body` | 1, 5 |
+| Factory | `caret_renderer("block")` e `text_generator("hard")` devolvem o objeto certo; `MultiplayerConnection.open()`; `PlayerStats.from_sessions(...)` | 1, 3, 4, 5 |
 
 ---
 
@@ -205,8 +225,10 @@ classDiagram
 - **Objeto de valor imutável:** `CurrentUser` (`frozen=True`) representa o usuário logado; o token tem `repr=False` para nunca aparecer em logs.
 - **Encapsulamento:** `SupabaseRest` guarda a URL e os cabeçalhos em atributos privados; as rotas só chamam `request()` e `rpc()`.
 - **Segurança no banco:** as políticas RLS (Row Level Security) fazem cada usuário só enxergar os próprios dados, mesmo que alguém chame o banco direto.
+- **Ranking sem vazar dados:** como o RLS esconde os treinos dos outros, o ranking usa a função `app_private.leaderboard` no banco (migration `20261203150000_leaderboard.sql`). Ela roda com permissão especial (`SECURITY DEFINER`), mas devolve só o resumo de cada jogador (nome, melhor WPM, médias) e sempre inclui a linha de quem pediu, mesmo fora do top 50. Visitantes sem login não conseguem chamá-la.
+- **Método de classe como fábrica:** `PlayerStats.from_sessions(linhas)` faz todas as contas do perfil (média, recorde, tempo total, recordes por nível) e devolve um objeto imutável (`frozen=True`). A rota `/users/me/stats` só busca os treinos e chama a fábrica.
 
-**Demonstração:** abrir `http://127.0.0.1:8001/docs` (documentação gerada automaticamente a partir das classes de modelo) e rodar `python -m pytest tests/test_auth.py tests/test_room_schemas.py -v`.
+**Demonstração:** abrir `http://127.0.0.1:8001/docs` (documentação gerada automaticamente a partir das classes de modelo) e rodar `python -m pytest tests/test_auth.py tests/test_room_schemas.py tests/test_ranking_profile.py -v`.
 
 **Perguntas prováveis:**
 - *Para que serve o Pydantic?* Ele transforma classes Python em validação: se o JSON não bate com a classe, a API responde erro 422 sem a gente escrever `if` para cada campo.
@@ -216,12 +238,12 @@ classDiagram
 
 ## Parte 4 — Serviços do aplicativo
 
-**Arquivos:** [`desktop/app/services/api_client.py`](../desktop/app/services/api_client.py), [`account.py`](../desktop/app/services/account.py), [`rooms.py`](../desktop/app/services/rooms.py), [`multiplayer.py`](../desktop/app/services/multiplayer.py) e [`desktop/app/auth.py`](../desktop/app/auth.py) (`DesktopAuthService`).
+**Arquivos:** [`desktop/app/services/api_client.py`](../desktop/app/services/api_client.py), [`account.py`](../desktop/app/services/account.py), [`rooms.py`](../desktop/app/services/rooms.py), [`stats.py`](../desktop/app/services/stats.py), [`multiplayer.py`](../desktop/app/services/multiplayer.py) e [`desktop/app/auth.py`](../desktop/app/auth.py) (`DesktopAuthService`).
 
 **O que faz:** é a ponte entre as telas e o servidor. As telas não sabem nada de HTTP: pedem "salve as preferências" e o serviço resolve.
 
 **Conceitos para mostrar:**
-- **Herança para reaproveitar código:** antes, `AccountApi` e `RoomsApi` repetiam o mesmo código de requisição. Agora a classe base `ApiClient` faz isso uma vez (URL, token, timeout, erro de rede) e as filhas só descrevem seus endpoints.
+- **Herança para reaproveitar código:** antes, `AccountApi` e `RoomsApi` repetiam o mesmo código de requisição. Agora a classe base `ApiClient` faz isso uma vez (URL, token, timeout, erro de rede) e as filhas só descrevem seus endpoints. O ranking e o perfil provam isso: `StatsApi` nasceu com só dois métodos (`leaderboard` e `player_stats`), herdando todo o resto.
 - **Polimorfismo:** `ApiClient._error_message` devolve uma mensagem genérica; `RoomsApi` **sobrescreve** o método para traduzir códigos como `room_full` em "A sala está cheia.". O método `_send` chama `self._error_message(...)` sem saber qual classe é.
 - **Exceção própria:** `ApiError` herda de `RuntimeError`, então o código antigo que trata `RuntimeError` continua funcionando.
 - **Método de classe como fábrica:** `MultiplayerConnection.open(url, token)` conecta e já devolve o objeto pronto.
@@ -231,27 +253,29 @@ classDiagram
 
 **Perguntas prováveis:**
 - *Por que `_send` começa com `_`?* É um método interno: as telas usam `get_settings`, `request` etc., e não montam requisições na mão.
-- *Como adicionar um novo cliente (ex.: ranking)?* Criar `class RankingApi(ApiClient)` com seus métodos; rede e erros já vêm prontos da base.
+- *Como adicionar um novo cliente?* Foi o que fizemos com o ranking: `class StatsApi(ApiClient)` com seus métodos; rede e erros já vêm prontos da base.
 
 ---
 
 ## Parte 5 — Interface e telas
 
-**Arquivos:** [`desktop/app/screen.py`](../desktop/app/screen.py), [`desktop/app/results.py`](../desktop/app/results.py), [`desktop/app/caret.py`](../desktop/app/caret.py) e as telas em `desktop/app/` (`training.py`, `dashboard.py`, `social.py`, `settings.py`, `multiplayer.py`).
+**Arquivos:** [`desktop/app/screen.py`](../desktop/app/screen.py), [`desktop/app/results.py`](../desktop/app/results.py), [`desktop/app/caret.py`](../desktop/app/caret.py), [`ranking.py`](../desktop/app/ranking.py), [`profile.py`](../desktop/app/profile.py) e as telas em `desktop/app/` (`training.py`, `dashboard.py`, `social.py`, `settings.py`, `multiplayer.py`).
 
-**O que faz:** telas em Flet: login, treino, resultado, painel, salas, corrida e ajustes. Tudo em português, com layout que se adapta ao tamanho da janela.
+**O que faz:** telas em Flet: login, treino, resultado, painel, salas, corrida, ranking, perfil e ajustes. Tudo em português, com layout que se adapta ao tamanho da janela.
 
 **Conceitos para mostrar:**
 - **Classe abstrata:** `Screen` define o "contrato" de uma tela: ter `title` e implementar `build()`. Não dá para instanciar `Screen()` diretamente (o teste mostra o `TypeError`). O método `show()` é igual para todas e fica na base.
 - **Tela como objeto:** `TrainingResultScreen` recebe as métricas no construtor e divide a montagem em métodos (`_header`, `_speed_card`, `_pace_card`, `_summary_card`), em vez de uma função gigante.
 - **Polimorfismo com Template Method:** o jogador escolhe o estilo do cursor (linha, bloco ou sublinhado). `CaretRenderer.render` sempre faz "cursor e depois o resto do texto"; cada subclasse (`LineCaret`, `BlockCaret`, `UnderlineCaret`) só implementa `_caret`. A tela de treino e a prévia dos ajustes usam a mesma classe, sem nenhum `if` de estilo.
 - **Fábrica:** `caret_renderer("block")` escolhe a subclasse a partir da preferência salva.
+- **Herança em dois níveis (Template Method):** `FramedScreen` herda de `Screen` e monta a moldura comum (menu lateral, título e cartão do jogador). `RankingScreen` e `ProfileScreen` herdam de `FramedScreen` e só implementam `_body()`, o miolo da tela. O `heading` do perfil é uma `@property` que mostra o nome do jogador.
+- **Estados da tela:** `RankingScreen` mostra "carregando", erro, lista vazia ou o ranking, conforme os dados recebidos no construtor; o pódio segue o mockup (2º, 1º, 3º) e a linha "VOCÊ" fica fixa no fim quando o jogador está fora do top 50.
 
-**Demonstração:** abrir o app (`Iniciar-TypeRush.bat`), fazer um treino até a tela de resultado, ir em Ajustes, trocar o estilo do cursor e mostrar a prévia mudando.
+**Demonstração:** abrir o app (`Iniciar-TypeRush.bat`), fazer um treino até a tela de resultado, ir em Ajustes, trocar o estilo do cursor e mostrar a prévia mudando. Depois abrir Ranking (trocar entre Hoje, Semana e Sempre) e Perfil.
 
 **Perguntas prováveis:**
 - *Qual a vantagem do cursor polimórfico?* Para criar um novo estilo basta uma nova subclasse; o código do treino e dos ajustes não muda.
-- *Todas as telas já são classes?* Não. Resultado já é; treino, painel e salas ainda são funções que montam a tela. É o próximo passo natural: transformar cada uma em uma subclasse de `Screen`.
+- *Todas as telas já são classes?* Não. Resultado, ranking e perfil já são; treino, painel e salas ainda são funções que montam a tela. É o próximo passo natural: transformar cada uma em uma subclasse de `Screen`.
 
 ---
 

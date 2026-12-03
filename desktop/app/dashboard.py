@@ -26,16 +26,22 @@ def build_navigation_sidebar(
     on_home: Callable[[], None] | None = None,
     on_practice: Callable[[], None] | None = None,
     on_rooms: Callable[[], None] | None = None,
+    on_ranking: Callable[[], None] | None = None,
+    on_profile: Callable[[], None] | None = None,
     on_settings: Callable[[], None] | None = None,
 ) -> ft.Container:
+    """Menu lateral. ``active`` é a chave da tela atual: home, practice, race,
+    ranking, profile ou settings."""
+
     def item(
+        key: str,
         label: str,
         icon: str,
         action: Callable[[], None] | None,
         *,
         available: bool = True,
     ) -> ft.Container:
-        selected = active == label.lower()
+        selected = active == key
         color = TEXT if selected else MUTED if available else FAINT
         return ft.Container(
             width=62,
@@ -73,11 +79,13 @@ def build_navigation_sidebar(
                     content=ft.Text("T", size=22, weight=ft.FontWeight.BOLD, color=TEXT),
                 ),
                 ft.Container(height=14),
-                item("Início", ft.Icons.DASHBOARD, on_home),
-                item("Treino", ft.Icons.KEYBOARD, on_practice),
-                item("Salas", ft.Icons.GROUPS, on_rooms),
+                item("home", "Início", ft.Icons.DASHBOARD, on_home),
+                item("practice", "Treino", ft.Icons.KEYBOARD, on_practice),
+                item("race", "Salas", ft.Icons.GROUPS, on_rooms),
+                item("ranking", "Ranking", ft.Icons.EMOJI_EVENTS, on_ranking),
+                item("profile", "Perfil", ft.Icons.PERSON, on_profile),
                 ft.Container(expand=True),
-                item("Ajustes", ft.Icons.SETTINGS, on_settings),
+                item("settings", "Ajustes", ft.Icons.SETTINGS, on_settings),
             ],
         ),
     )
@@ -124,6 +132,8 @@ def build_dashboard(
     on_rooms: Callable[[], None],
     on_settings: Callable[[], None],
     on_logout: Callable[[], None],
+    on_ranking: Callable[[], None] | None = None,
+    on_profile: Callable[[], None] | None = None,
 ) -> ft.Row:
     history_loaded = sessions is not None
     sessions = sessions or []
@@ -162,6 +172,8 @@ def build_dashboard(
         "home",
         on_practice=on_practice,
         on_rooms=on_rooms,
+        on_ranking=on_ranking,
+        on_profile=on_profile,
         on_settings=on_settings,
     )
     profile_chip = build_profile_chip(profile)
@@ -390,7 +402,7 @@ def build_dashboard(
     )
 
     recent_card = _recent_sessions(sessions, history_loaded, history_error)
-    leaderboard_card = _leaderboard_card()
+    leaderboard_card = _leaderboard_card(on_ranking)
     achievement_card = _achievement_card(sessions, history_loaded, history_error)
 
     content = ft.Column(
@@ -443,7 +455,7 @@ def _session_date(value: Any) -> date | None:
         return None
 
 
-def _leaderboard_card() -> ft.Container:
+def _leaderboard_card(on_ranking: Callable[[], None] | None = None) -> ft.Container:
     return ft.Container(
         padding=12,
         border=ft.Border.all(1, BORDER),
@@ -459,7 +471,7 @@ def _leaderboard_card() -> ft.Container:
                         ft.Icon(ft.Icons.LEADERBOARD_OUTLINED, size=13, color=VIOLET),
                     ],
                 ),
-                ft.Text("Ranking semanal", size=13, color=TEXT, weight=ft.FontWeight.BOLD),
+                ft.Text("Ranking dos treinos", size=13, color=TEXT, weight=ft.FontWeight.BOLD),
                 ft.Container(
                     expand=True,
                     alignment=ft.Alignment(0, 0),
@@ -469,12 +481,24 @@ def _leaderboard_card() -> ft.Container:
                         alignment=ft.MainAxisAlignment.CENTER,
                         spacing=6,
                         controls=[
-                            ft.Icon(ft.Icons.GROUPS_OUTLINED, size=23, color=MUTED),
+                            ft.Icon(ft.Icons.EMOJI_EVENTS_OUTLINED, size=23, color=MUTED),
                             ft.Text(
-                                "O ranking aparece aqui quando houver corridas classificadas.",
+                                "Veja quem tem o melhor WPM e em que posição você está.",
                                 size=8,
                                 color=MUTED,
                                 text_align=ft.TextAlign.CENTER,
+                            ),
+                            *(
+                                [
+                                    ft.Button(
+                                        content=ft.Text("Abrir ranking", size=9, color=TEXT),
+                                        on_click=lambda _: on_ranking(),
+                                        bgcolor=SURFACE,
+                                        color=TEXT,
+                                    )
+                                ]
+                                if on_ranking
+                                else []
                             ),
                         ],
                     ),

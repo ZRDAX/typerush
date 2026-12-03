@@ -26,6 +26,8 @@ def build_settings_screen(
     on_back: Callable[[], None],
     on_practice: Callable[[], None] | None = None,
     on_rooms: Callable[[], None] | None = None,
+    on_ranking: Callable[[], None] | None = None,
+    on_profile: Callable[[], None] | None = None,
     on_preferences_changed: Callable[[dict[str, Any]], None],
 ) -> ft.Row:
     api = AccountApi(API_URL)
@@ -262,6 +264,8 @@ def build_settings_screen(
         on_home=on_back,
         on_practice=on_practice,
         on_rooms=on_rooms,
+        on_ranking=on_ranking,
+        on_profile=on_profile,
     )
     return ft.Row(
         expand=True,

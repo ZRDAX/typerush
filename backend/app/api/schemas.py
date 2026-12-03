@@ -203,3 +203,31 @@ class MatchmakingQueueRead(APIModel):
 
 class MatchmakingCancelResult(APIModel):
     cancelled: bool
+
+
+class LeaderboardPeriod(StrEnum):
+    DAY = "day"
+    WEEK = "week"
+    ALL = "all"
+
+
+class LeaderboardEntry(APIModel):
+    rank: int
+    username: str
+    display_name: str | None = None
+    best_wpm: float
+    avg_wpm: float
+    avg_accuracy: float
+    sessions: int
+    is_self: bool = False
+
+
+class PlayerStatsRead(APIModel):
+    sessions: int
+    best_wpm: float
+    avg_wpm: float
+    avg_accuracy: float
+    total_seconds: float
+    recent_wpm: list[float]
+    best_by_difficulty: dict[str, float]
+    global_rank: int | None = None
