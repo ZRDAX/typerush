@@ -14,6 +14,7 @@ from desktop.app.multiplayer import build_multiplayer_race
 from desktop.app.room import RoomScreen
 from desktop.app.screen import Navigation
 from desktop.app.services.rooms import RoomsApi
+from desktop.app.widgets import segmented
 from typerush_core.generator import DIFFICULTY_LABELS, TEXT_MODE_LABELS
 
 BACKGROUND = "#0B0D12"
@@ -24,6 +25,22 @@ MUTED = "#898D9A"
 VIOLET = "#9471FF"
 CYAN = "#42CAD4"
 GREEN = "#49D597"
+FAINT = "#555967"
+# Relógio da partida rápida parado: o "PRONTO" já aparece no selo ao lado.
+IDLE_TIMER = "00:00"
+ROOM_NAME_MAX = 60
+INVITE_CODE_LENGTH = 8
+COMPACT_LOBBY_WIDTH = 700
+_FIELD_STYLE: dict[str, Any] = {
+    "border_color": "#343743",
+    "focused_border_color": CYAN,
+    "cursor_color": CYAN,
+    "bgcolor": "#191B20",
+    "text_size": 11,
+    "height": 36,
+    "border_radius": 6,
+    "content_padding": ft.Padding.symmetric(horizontal=11, vertical=8),
+}
 
 
 def build_rooms_screen(
@@ -47,9 +64,9 @@ def build_rooms_screen(
     room_message = ""
     matchmaking_status = ft.Text("Partida rápida · 2 jogadores · português", size=10, color=MUTED)
     matchmaking_timer = ft.Text(
-        "PRONTO",
-        size=38,
-        color=TEXT,
+        IDLE_TIMER,
+        size=34,
+        color=FAINT,
         weight=ft.FontWeight.BOLD,
         font_family="JetBrains Mono",
     )
@@ -63,24 +80,16 @@ def build_rooms_screen(
         color=TEXT,
     )
     room_name = ft.TextField(
-        label="Nome da sala",
         value="Corrida dos amigos",
-        max_length=60,
-        border_color="#343743",
-        focused_border_color=CYAN,
-        cursor_color=CYAN,
-        text_size=12,
-        dense=True,
+        on_change=lambda event: _limit(event.control, ROOM_NAME_MAX),
+        **_FIELD_STYLE,
     )
     invite_code = ft.TextField(
         hint_text="Código de convite",
-        max_length=8,
         expand=True,
-        border_color="#343743",
-        focused_border_color=CYAN,
-        cursor_color=CYAN,
-        text_size=12,
-        dense=True,
+        capitalization=ft.TextCapitalization.CHARACTERS,
+        on_change=lambda event: _limit(event.control, INVITE_CODE_LENGTH, upper=True),
+        **_FIELD_STYLE,
     )
     room_search = ft.TextField(
         hint_text="Buscar salas",
@@ -93,23 +102,11 @@ def build_rooms_screen(
         content_padding=ft.Padding.symmetric(horizontal=10, vertical=5),
     )
     initial_width = float(page.width or page.window.width or 1440)
-    room_search.width = 110 if initial_width < 600 else 190
-    private_room = ft.Switch(label="Sala privada", value=False, active_color=VIOLET)
-    player_count = ft.Dropdown(
-        label="Jogadores",
-        value="4",
-        options=[ft.DropdownOption(key=str(size), text=str(size)) for size in (2, 4, 6, 8)],
-        width=110,
-    )
-    room_difficulty = ft.Dropdown(
-        label="Nível do texto",
-        value="medium",
-        options=[
-            ft.DropdownOption(key=key, text=label) for key, label in DIFFICULTY_LABELS.items()
-        ],
-        expand=True,
-    )
+    room_search.width = _search_width(initial_width)
+    # Escolhas do formulário "Criar sala" (seletores segmentados, como na tela da sala).
+    new_room: dict[str, str] = {"visibility": "private", "players": "4", "difficulty": "medium"}
     private_form = ft.Container(visible=False)
+    private_form_arrow = ft.Icon(ft.Icons.EXPAND_MORE, size=16, color=MUTED)
     current_room: dict[str, Any] | None = None
     room_open = False
     poll_in_progress = False
@@ -127,7 +124,8 @@ def build_rooms_screen(
         matchmaking_button.icon = ft.Icons.SEARCH
         matchmaking_button.bgcolor = VIOLET
         matchmaking_progress.visible = False
-        matchmaking_timer.value = "PRONTO"
+        matchmaking_timer.value = IDLE_TIMER
+        matchmaking_timer.color = FAINT
         try:
             await api.request("DELETE", "/matchmaking/queue")
         except RuntimeError as error:
@@ -210,6 +208,7 @@ def build_rooms_screen(
         matchmaking_button.bgcolor = "#353142"
         matchmaking_status.value = "Procurando jogadores · 00:00 · precisa de 2 jogadores"
         matchmaking_timer.value = "00:00"
+        matchmaking_timer.color = TEXT
         matchmaking_status.color = CYAN
         page.update()
         if not matchmaking_polling:
@@ -232,6 +231,10 @@ def build_rooms_screen(
             render_rooms()
             status.color = MUTED
         page.update()
+
+    def compact_lobby() -> bool:
+        """Tela estreita: a coluna STATUS sai (toda sala listada está aguardando)."""
+        return float(page.width or page.window.width or 1440) < COMPACT_LOBBY_WIDTH
 
     def room_card(room: dict[str, Any]) -> ft.Container:
         occupied = int(room.get("member_count", 0))
@@ -289,10 +292,17 @@ def build_rooms_screen(
                     ),
                     ft.Container(
                         expand=2,
-                        content=ft.Text(_difficulty_label(room), size=9, color=MUTED),
+                        content=ft.Text(
+                            _difficulty_label(room),
+                            size=9,
+                            color=MUTED,
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                        ),
                     ),
                     ft.Container(
                         expand=2,
+                        visible=not compact_lobby(),
                         content=ft.Text("Aguardando", size=9, color=GREEN),
                     ),
                     ft.Button(
@@ -370,9 +380,9 @@ def build_rooms_screen(
                 "/rooms",
                 payload={
                     "name": name,
-                    "is_private": private_room.value,
-                    "max_players": int(player_count.value or "4"),
-                    "difficulty": room_difficulty.value or "medium",
+                    "is_private": new_room["visibility"] == "private",
+                    "max_players": int(new_room["players"]),
+                    "difficulty": new_room["difficulty"],
                 },
             )
         except RuntimeError as error:
@@ -384,8 +394,9 @@ def build_rooms_screen(
 
     def toggle_private_form(_: ft.ControlEvent | None = None) -> None:
         private_form.visible = not private_form.visible
-        if private_form.visible:
-            private_room.value = True
+        private_form_arrow.icon = (
+            ft.Icons.EXPAND_LESS if private_form.visible else ft.Icons.EXPAND_MORE
+        )
         page.update()
 
     async def join_room(
@@ -613,36 +624,75 @@ def build_rooms_screen(
     matchmaking_button.on_click = toggle_matchmaking
     matchmaking_button.height = 38
     matchmaking_button.expand = True
-    private_form.content = ft.Column(
-        spacing=10,
-        controls=[
-            room_name,
-            private_room,
-            ft.Row(
-                spacing=10,
-                vertical_alignment=ft.CrossAxisAlignment.END,
-                controls=[player_count, ft.Container(expand=True)],
-            ),
-            ft.Row(controls=[room_difficulty]),
-            ft.Row(
-                spacing=8,
-                controls=[
-                    ft.Button(
-                        content=ft.Text("Cancelar", size=10, color=MUTED),
-                        on_click=toggle_private_form,
-                        bgcolor=CARD_SOFT,
-                    ),
-                    ft.Button(
-                        content=ft.Text("Criar sala", size=10, color=TEXT),
-                        on_click=create_room,
-                        bgcolor=VIOLET,
-                    ),
-                ],
-            ),
-        ],
-    )
 
+    def choose_new_room(key: str) -> Callable[[str], None]:
+        def choose(value: str) -> None:
+            new_room[key] = value
+            render_private_form()
+            page.update()
+
+        return choose
+
+    def render_private_form() -> None:
+        private_form.content = ft.Column(
+            spacing=12,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            controls=[
+                _form_field("Nome da sala", room_name),
+                _form_field(
+                    "Visibilidade",
+                    segmented(
+                        {"private": "Privada", "public": "Pública"},
+                        new_room["visibility"],
+                        choose_new_room("visibility"),
+                    ),
+                ),
+                _form_field(
+                    "Jogadores",
+                    segmented(
+                        {str(size): str(size) for size in (2, 4, 6, 8)},
+                        new_room["players"],
+                        choose_new_room("players"),
+                    ),
+                ),
+                _form_field(
+                    "Nível do texto",
+                    segmented(
+                        DIFFICULTY_LABELS, new_room["difficulty"], choose_new_room("difficulty")
+                    ),
+                ),
+                ft.Row(
+                    spacing=8,
+                    controls=[
+                        ft.Button(
+                            content=ft.Text("Cancelar", size=10, color=TEXT),
+                            on_click=toggle_private_form,
+                            bgcolor="#252832",
+                            height=34,
+                            expand=True,
+                        ),
+                        ft.Button(
+                            content=ft.Text(
+                                "Criar sala", size=10, color=TEXT, weight=ft.FontWeight.BOLD
+                            ),
+                            on_click=create_room,
+                            bgcolor=VIOLET,
+                            height=34,
+                            expand=True,
+                        ),
+                    ],
+                ),
+            ],
+        )
+
+    render_private_form()
     private_form.visible = False
+
+    status_header = ft.Container(
+        expand=2,
+        visible=not compact_lobby(),
+        content=ft.Text("STATUS", size=8, color=MUTED),
+    )
 
     def lobby_panel_height() -> float | None:
         viewport_width = float(page.width or page.window.width or 1440)
@@ -723,7 +773,7 @@ def build_rooms_screen(
                                             ),
                                             ft.Text(
                                                 "Tempo de busca",
-                                                size=10,
+                                                size=9,
                                                 color=MUTED,
                                             ),
                                             matchmaking_timer,
@@ -755,18 +805,14 @@ def build_rooms_screen(
                                                                     color=VIOLET,
                                                                 ),
                                                                 ft.Text(
-                                                                    "Criar sala privada",
+                                                                    "Criar sala",
                                                                     size=10,
                                                                     color=TEXT,
                                                                     weight=ft.FontWeight.BOLD,
                                                                 ),
                                                             ],
                                                         ),
-                                                        ft.Icon(
-                                                            ft.Icons.ARROW_FORWARD,
-                                                            size=15,
-                                                            color=MUTED,
-                                                        ),
+                                                        private_form_arrow,
                                                     ],
                                                 ),
                                             ),
@@ -790,6 +836,7 @@ def build_rooms_screen(
                                             ),
                                             ft.Row(
                                                 spacing=7,
+                                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                                 controls=[
                                                     invite_code,
                                                     ft.Button(
@@ -798,6 +845,7 @@ def build_rooms_screen(
                                                         ),
                                                         on_click=lambda _: page.run_task(join_room),
                                                         bgcolor="#252832",
+                                                        height=36,
                                                     ),
                                                 ],
                                             ),
@@ -865,10 +913,7 @@ def build_rooms_screen(
                                             expand=2,
                                             content=ft.Text("NÍVEL", size=8, color=MUTED),
                                         ),
-                                        ft.Container(
-                                            expand=2,
-                                            content=ft.Text("STATUS", size=8, color=MUTED),
-                                        ),
+                                        status_header,
                                         ft.Container(width=58),
                                     ],
                                 ),
@@ -946,7 +991,10 @@ def build_rooms_screen(
         lobby_grid.height = height
         lobby_grid.controls[1].height = height
         lobby_grid.controls[2].height = height
-        room_search.width = 110 if viewport_width < 600 else 190
+        room_search.width = _search_width(viewport_width)
+        if status_header.visible == compact_lobby():
+            status_header.visible = not compact_lobby()
+            render_rooms()
         page.update()
 
     page.on_resized = update_lobby_responsive_layout
@@ -978,3 +1026,25 @@ def _difficulty_label(room: dict[str, Any]) -> str:
 def _text_mode_label(room: dict[str, Any]) -> str:
     """Frases ou palavras soltas, como o anfitrião escolheu."""
     return TEXT_MODE_LABELS.get(str(room.get("text_mode") or "sentences"), "Frases")
+
+
+def _limit(field: ft.TextField, size: int, *, upper: bool = False) -> None:
+    """Corta o texto no limite (sem o contador "18/60" do ``max_length``)."""
+    value = field.value or ""
+    limited = (value.upper() if upper else value)[:size]
+    if limited != value:
+        field.value = limited
+        field.update()
+
+
+def _form_field(label: str, control: ft.Control) -> ft.Column:
+    """Rótulo pequeno em cima do campo, no mesmo estilo da tela da sala."""
+    return ft.Column(
+        spacing=6,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        controls=[ft.Text(label, size=9, color=MUTED, weight=ft.FontWeight.BOLD), control],
+    )
+
+
+def _search_width(viewport_width: float) -> int:
+    return 160 if viewport_width < 600 else 190
