@@ -74,15 +74,15 @@ def test_race_text_uses_the_level_and_text_type_chosen_by_the_host(monkeypatch) 
         "status": "in_game",
         "difficulty": "easy",
         "text_mode": "words",
-        "room_members": [
-            {"user_id": str(USER.id), "is_ready": True},
-            {"user_id": other, "is_ready": True},
+        "members": [
+            {"user_id": str(USER.id), "is_ready": True, "username": "ana"},
+            {"user_id": other, "is_ready": True, "username": "bia", "display_name": "Bia"},
         ],
     }
     module = "backend.app.api.routes.multiplayer"
     monkeypatch.setattr(f"{module}.get_settings", lambda: SETTINGS)
     monkeypatch.setattr(f"{module}.verify_supabase_token", AsyncMock(return_value=USER))
-    monkeypatch.setattr(f"{module}.SupabaseRest.request", AsyncMock(return_value=[room]))
+    monkeypatch.setattr(f"{module}.SupabaseRest.rpc", AsyncMock(return_value=room))
     generator = Mock()
     generator.return_value.generate.return_value = "texto leve"
     monkeypatch.setattr(f"{module}.text_generator", generator)
@@ -98,6 +98,8 @@ def test_race_text_uses_the_level_and_text_type_chosen_by_the_host(monkeypatch) 
 
     generator.assert_called_once_with("easy", mode="words")
     assert connect.await_args.kwargs["text"] == "texto leve"
+    # A corrida mostra o nome de cada jogador, não um pedaço do id.
+    assert connect.await_args.kwargs["names"] == {str(USER.id): "ana", other: "Bia"}
 
 
 def test_rooms_screen_names_the_level_in_portuguese() -> None:

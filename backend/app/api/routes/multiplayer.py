@@ -1,7 +1,7 @@
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from backend.app.core.auth import verify_supabase_token
 from backend.app.core.config import get_settings
@@ -31,24 +31,23 @@ async def room_websocket(websocket: WebSocket, room_id: UUID) -> None:
         # Validate the token once for membership checks, then build a per-user RLS request.
         user = await verify_supabase_token(token, settings)
         rest = SupabaseRest(settings, user)
-        rows = await rest.request(
-            "GET",
-            "rooms",
-            params={
-                "id": f"eq.{room_id}",
-                "select": "id,status,difficulty,text_mode,room_members(user_id,is_ready)",
-                "limit": "1",
-            },
-        )
-        if not rows:
+        try:
+            # Mesmo resumo da tela da sala: já traz o nome de cada jogador.
+            room = await rest.rpc("room_get", payload={"p_room_id": str(room_id)})
+        except HTTPException as exc:
+            raise PermissionError("room_not_found") from exc
+        if not room:
             raise PermissionError("room_not_found")
-        room = rows[0]
         if room.get("status") not in {"starting", "in_game"}:
             raise PermissionError("room_not_started")
-        members = room.get("room_members") or []
-        member_ids = [str(member["user_id"]) for member in members if member.get("is_ready")]
+        members = [member for member in room.get("members") or [] if member.get("is_ready")]
+        member_ids = [str(member["user_id"]) for member in members]
         if len(member_ids) < 2 or str(user.id) not in member_ids:
             raise PermissionError("room_membership_required")
+        names = {
+            str(member["user_id"]): member.get("display_name") or member.get("username") or ""
+            for member in members
+        }
         # O texto da corrida segue o nível que o anfitrião escolheu ao criar a sala.
         text = text_generator(
             room.get("difficulty") or "medium", mode=room.get("text_mode") or "sentences"
@@ -67,6 +66,7 @@ async def room_websocket(websocket: WebSocket, room_id: UUID) -> None:
         websocket,
         member_ids=member_ids,
         text=text,
+        names=names,
     )
     try:
         while True:

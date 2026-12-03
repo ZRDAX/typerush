@@ -34,16 +34,18 @@ class MultiplayerConnection:
         await self._send({"type": "backspace", "seq": self._sequence})
 
     async def receive(self) -> dict[str, Any]:
+        """Próximo evento do servidor.
+
+        O contador de teclas só é redefinido pelo ``snapshot``, que traz o estado
+        completo (texto digitado + próximo número). Ecos de progresso e recusas não
+        mexem nele: com atraso de rede, o eco de uma tecla antiga chega depois de
+        outras já enviadas, e voltar o contador fazia o servidor descartar teclas
+        como repetidas (a corrida parava em 77% com o texto todo digitado).
+        """
         event = json.loads(await self._websocket.recv())
         if event.get("type") == "snapshot":
             self._sequence = int(event.get("next_sequence", 0))
             self._user_id = event.get("self_user_id")
-        elif event.get("type") == "input_accepted":
-            self._sequence = int(event["next_sequence"])
-        elif event.get("type") == "input_rejected" and "expected_sequence" in event:
-            self._sequence = int(event["expected_sequence"])
-        elif event.get("type") == "player_progress" and event.get("user_id") == self._user_id:
-            self._sequence = int(event["next_sequence"])
         return event
 
     async def close(self) -> None:

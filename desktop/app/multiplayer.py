@@ -134,9 +134,7 @@ async def build_multiplayer_race(
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
                                     ft.Text(
-                                        "Você"
-                                        if player.get("self")
-                                        else f"Jogador {player['user_id'][:8]}",
+                                        "Você" if player.get("self") else _player_name(player),
                                         color=TEXT,
                                         size=13,
                                     ),
@@ -246,8 +244,10 @@ async def build_multiplayer_race(
                         countdown.value = "Digite!"
                         focus_input = True
                     elif event_type == "player_progress":
+                        known = players_state.get(event["user_id"], {})
                         players_state[event["user_id"]] = {
                             "user_id": event["user_id"],
+                            "name": event.get("name") or known.get("name"),
                             "progress": event.get("progress", 0),
                             "completed": event.get("completed", False),
                         }
@@ -258,9 +258,8 @@ async def build_multiplayer_race(
                             ]
                         )
                     elif event_type == "player_disconnected":
-                        status.value = (
-                            f"Jogador {event['user_id'][:8]} desconectou · aguardando reconexão"
-                        )
+                        who = _player_name(players_state.get(event["user_id"], event))
+                        status.value = f"{who} desconectou · aguardando reconexão"
                     elif event_type == "player_connected":
                         status.value = "Jogadores conectados à sala"
                     elif event_type == "match_completed":
@@ -387,3 +386,8 @@ async def build_multiplayer_race(
         page.add(race_screen)
     page.update()
     page.run_task(connect_and_listen)
+
+
+def _player_name(player: dict[str, Any]) -> str:
+    """Nome de exibição do adversário (ou um apelido curto se o servidor não mandou)."""
+    return player.get("name") or f"Jogador {str(player.get('user_id', ''))[:8]}"

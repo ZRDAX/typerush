@@ -21,6 +21,9 @@ class MultiplayerPlayer:
     user_id: str
     session: TypingSession
     last_sequence: int = -1
+    # Depois de uma tecla recusada o servidor manda o estado certo uma vez e
+    # ignora as teclas já a caminho até o cliente voltar a contar do ponto certo.
+    desynced: bool = False
     recent_inputs: deque[float] = field(default_factory=deque, repr=False)
 
 

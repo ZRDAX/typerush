@@ -13,6 +13,8 @@ from typerush_core.typing import TypingSession
 
 _FULL_ROOM_COUNTDOWN = 3.0
 _WAIT_FOR_PLAYERS_COUNTDOWN = 10.0
+# Recusas em que o servidor já está certo e o cliente não precisa se ajustar.
+_NO_RESYNC = {"duplicate", "already_completed"}
 
 
 @dataclass
@@ -22,6 +24,7 @@ class RoomConnections:
     countdown_task: asyncio.Task[None] | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     last_activity: float = field(default_factory=time.monotonic)
+    names: dict[str, str] = field(default_factory=dict)
 
 
 class MultiplayerManager:
@@ -38,11 +41,13 @@ class MultiplayerManager:
         *,
         member_ids: list[str],
         text: str,
+        names: dict[str, str] | None = None,
     ) -> None:
         room_key, user_key = str(room_id), str(user_id)
         state = self._rooms.setdefault(room_key, RoomConnections())
         old_socket: WebSocket | None = None
         async with state.lock:
+            state.names.update(names or {})
             old_socket = state.sockets.get(user_key)
             state.sockets[user_key] = websocket
             state.last_activity = time.monotonic()
@@ -114,6 +119,7 @@ class MultiplayerManager:
                 return {"type": "input_rejected", "reason": "game_not_ready"}
             state.last_activity = time.monotonic()
             now = time.monotonic()
+            player = game.players.get(user_key)
             outcome, metrics = game.apply_input(
                 user_key,
                 sequence=sequence,
@@ -125,25 +131,36 @@ class MultiplayerManager:
                 game.players[user_key].last_sequence + 1 if user_key in game.players else 0
             )
             if outcome != "accepted" or metrics is None:
-                return {
+                # Uma vez só: o cliente troca o texto dele pelo do servidor.
+                resync = player is not None and outcome not in _NO_RESYNC and not player.desynced
+                if resync:
+                    player.desynced = True
+                rejection = {
                     "type": "input_rejected",
                     "reason": outcome,
                     "expected_sequence": next_sequence,
                 }
-            event = {
-                "type": "player_progress",
-                "user_id": user_key,
-                "sequence": sequence,
-                "next_sequence": sequence + 1,
-                "progress": metrics.progress,
-                "raw_wpm": metrics.raw_wpm,
-                "net_wpm": metrics.net_wpm,
-                "accuracy": metrics.accuracy,
-                "errors": metrics.errors,
-                "corrected_errors": metrics.corrected_errors,
-                "completed": metrics.completed,
-            }
-            finished = metrics.completed and self._finish_if_done(state)
+            else:
+                player.desynced = False
+                event = {
+                    "type": "player_progress",
+                    "user_id": user_key,
+                    "name": state.names.get(user_key),
+                    "sequence": sequence,
+                    "next_sequence": sequence + 1,
+                    "progress": metrics.progress,
+                    "raw_wpm": metrics.raw_wpm,
+                    "net_wpm": metrics.net_wpm,
+                    "accuracy": metrics.accuracy,
+                    "errors": metrics.errors,
+                    "corrected_errors": metrics.corrected_errors,
+                    "completed": metrics.completed,
+                }
+                finished = metrics.completed and self._finish_if_done(state)
+        if outcome != "accepted" or metrics is None:
+            if resync:
+                await self._send_snapshot(room_key, state, user_key, game.text)
+            return rejection
         await self.broadcast(room_id, event)
         if finished:
             await self.broadcast(room_id, {"type": "match_completed"})
@@ -165,25 +182,34 @@ class MultiplayerManager:
         state: RoomConnections,
         fallback_text: str,
     ) -> None:
+        for user_id in list(state.sockets):
+            await self._send_snapshot(room_key, state, user_id, fallback_text)
+
+    async def _send_snapshot(
+        self, room_key: str, state: RoomConnections, user_id: str, fallback_text: str
+    ) -> None:
+        """Estado completo da corrida para um jogador (entrada, reconexão e ajuste)."""
+        websocket = state.sockets.get(user_id)
+        if websocket is None:
+            return
         game = state.game
-        connected_ids = list(state.sockets)
-        for user_id, websocket in list(state.sockets.items()):
-            snapshot = {
-                "type": "snapshot",
-                "room_id": room_key,
-                "self_user_id": user_id,
-                "phase": game.phase if game else RacePhase.WAITING_FOR_PLAYERS,
-                "text": game.text if game else fallback_text,
-                "countdown_ends_at": game.countdown_ends_at if game else None,
-                "connected_user_ids": connected_ids,
-                "players": self._players_snapshot(game, user_id) if game else [],
-                "self_typed_text": game.players[user_id].session.typed_text if game else "",
-                "next_sequence": game.players[user_id].last_sequence + 1 if game else 0,
-            }
-            try:
-                await websocket.send_json(snapshot)
-            except (RuntimeError, OSError):
-                continue
+        own = game.players.get(user_id) if game else None
+        snapshot = {
+            "type": "snapshot",
+            "room_id": room_key,
+            "self_user_id": user_id,
+            "phase": game.phase if game else RacePhase.WAITING_FOR_PLAYERS,
+            "text": game.text if game else fallback_text,
+            "countdown_ends_at": game.countdown_ends_at if game else None,
+            "connected_user_ids": list(state.sockets),
+            "players": self._players_snapshot(game, user_id, state.names) if game else [],
+            "self_typed_text": own.session.typed_text if own else "",
+            "next_sequence": own.last_sequence + 1 if own else 0,
+        }
+        try:
+            await websocket.send_json(snapshot)
+        except (RuntimeError, OSError):
+            return
 
     async def cleanup_inactive(self, *, max_idle_seconds: float = 900.0) -> None:
         now = time.monotonic()
@@ -253,10 +279,13 @@ class MultiplayerManager:
         return False
 
     @staticmethod
-    def _players_snapshot(game: MultiplayerRoom, self_user_id: str) -> list[dict[str, Any]]:
+    def _players_snapshot(
+        game: MultiplayerRoom, self_user_id: str, names: dict[str, str]
+    ) -> list[dict[str, Any]]:
         return [
             {
                 "user_id": user_id,
+                "name": names.get(user_id),
                 "progress": player.session.metrics(time.monotonic()).progress,
                 "completed": player.session.completed_at is not None,
                 "next_sequence": player.last_sequence + 1,
