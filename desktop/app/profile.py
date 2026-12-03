@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import flet as ft
@@ -70,6 +70,7 @@ class ProfileScreen(FramedScreen):
                     run_spacing=12,
                     controls=[self._performance(stats), self._records(stats)],
                 ),
+                self._history(stats),
             ],
         )
 
@@ -227,6 +228,101 @@ class ProfileScreen(FramedScreen):
                 padding=16,
             ),
         )
+
+    def _history(self, stats: dict[str, Any]) -> ft.Container:
+        trainings = stats.get("recent_trainings") or []
+        labels = dict(DIFFICULTY_LABELS)
+        rows: list[ft.Control] = [
+            ft.Row(
+                controls=[
+                    ft.Text("NÍVEL", size=8, color=FAINT, expand=3),
+                    ft.Text("WPM", size=8, color=FAINT, expand=1, text_align=ft.TextAlign.RIGHT),
+                    ft.Text(
+                        "PRECISÃO", size=8, color=FAINT, expand=1, text_align=ft.TextAlign.RIGHT
+                    ),
+                    ft.Text("QUANDO", size=8, color=FAINT, expand=1, text_align=ft.TextAlign.RIGHT),
+                ]
+            )
+        ]
+        for item in trainings:
+            rows.append(
+                ft.Container(
+                    padding=ft.Padding.symmetric(vertical=6),
+                    border=ft.Border.only(top=ft.BorderSide(1, BORDER)),
+                    content=ft.Row(
+                        controls=[
+                            ft.Row(
+                                expand=3,
+                                spacing=8,
+                                controls=[
+                                    ft.Container(
+                                        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+                                        border_radius=6,
+                                        bgcolor="#1E1A2C",
+                                        content=ft.Text("Treino", size=8, color=VIOLET),
+                                    ),
+                                    ft.Text(
+                                        labels.get(item.get("difficulty"), "—"),
+                                        size=11,
+                                        color=TEXT,
+                                    ),
+                                ],
+                            ),
+                            ft.Text(
+                                f"{float(item['net_wpm']):.0f}",
+                                size=12,
+                                color=TEXT,
+                                weight=ft.FontWeight.BOLD,
+                                expand=1,
+                                text_align=ft.TextAlign.RIGHT,
+                            ),
+                            ft.Text(
+                                f"{float(item['accuracy']):.1f}%",
+                                size=11,
+                                color=MUTED,
+                                expand=1,
+                                text_align=ft.TextAlign.RIGHT,
+                            ),
+                            ft.Text(
+                                _when(item.get("created_at")),
+                                size=10,
+                                color=FAINT,
+                                expand=1,
+                                text_align=ft.TextAlign.RIGHT,
+                            ),
+                        ]
+                    ),
+                )
+            )
+        return _card(
+            ft.Column(
+                spacing=6,
+                controls=[
+                    ft.Text("Últimos treinos", size=12, color=TEXT, weight=ft.FontWeight.BOLD),
+                    *rows,
+                ],
+            ),
+            padding=16,
+        )
+
+
+def _when(value: Any) -> str:
+    """Data curta e relativa, como no histórico do mockup ("há 2 h", "ontem")."""
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    now = datetime.now(moment.tzinfo or UTC)
+    minutes = int((now - moment).total_seconds() // 60)
+    if minutes < 1:
+        return "agora"
+    if minutes < 60:
+        return f"há {minutes} min"
+    if minutes < 24 * 60:
+        return f"há {minutes // 60} h"
+    if minutes < 48 * 60:
+        return "ontem"
+    return f"{moment.day:02d} {_MONTHS[moment.month - 1]}"
 
 
 def _card(content: ft.Control, *, padding: int) -> ft.Container:

@@ -21,10 +21,8 @@ MUTED = "#898D9A"
 VIOLET = "#9471FF"
 CYAN = "#42CAD4"
 FAINT = "#555967"
-MOCK_RESET_CODE = "123456"
-# Hidden from the UI until they work for real: unfinished options confuse players.
-PASSWORD_RESET_AVAILABLE = False
-OAUTH_AVAILABLE = False
+ERROR = "#F29A9A"
+GOOD = "#69D4A3"
 # Contas entram só com usuário e senha. O Supabase Auth exige um e-mail, então o
 # app monta um endereço interno com este domínio, que nunca recebe mensagens.
 USERNAME_EMAIL_DOMAIN = "players.typerush.app"
@@ -224,6 +222,31 @@ def _auth_error_message(error: Exception) -> str:
     return "Não foi possível concluir a autenticação. Tente novamente."
 
 
+def password_strength(password: str) -> tuple[int, str, str]:
+    """Força da senha para o medidor do cadastro: (0 a 4, nome, explicação)."""
+    if not password:
+        return 0, "", ""
+    traits = []
+    score = 0
+    if len(password) >= 8:
+        score += 1
+    if len(password) >= 12:
+        score += 1
+    if re.search(r"[a-z]", password) and re.search(r"[A-Z]", password):
+        score += 1
+        traits.append("maiúsculas e minúsculas")
+    if re.search(r"\d", password):
+        score += 1
+        traits.append("número")
+    if re.search(r"[^A-Za-z0-9]", password):
+        score += 1
+        traits.append("símbolo")
+    score = min(score, 4) if len(password) >= 8 else 0
+    name = ("Fraca", "Fraca", "Razoável", "Boa", "Forte")[score]
+    details = ", ".join([f"{len(password)} caracteres", *traits])
+    return score, name, details
+
+
 def build_auth_screen(
     page: ft.Page,
     service: DesktopAuthService,
@@ -232,23 +255,21 @@ def build_auth_screen(
     on_authenticated: Callable[[AuthenticatedAccount], Awaitable[None]],
 ) -> ft.ResponsiveRow:
     is_registering = False
-    is_resetting = False
-    reset_code_sent = False
     is_submitting = False
     page.padding = 0
 
     field_bg = "#191B20"
     field_border = "#292B32"
 
-    def text_field(*, password: bool = False) -> ft.TextField:
+    def text_field(hint: str, *, password: bool = False) -> ft.TextField:
         return ft.TextField(
+            hint_text=hint,
             password=password,
             can_reveal_password=password,
             autocorrect=False,
             enable_suggestions=False,
             capitalization=ft.TextCapitalization.NONE,
             text_size=11,
-            height=40,
             border_color=field_border,
             focused_border_color=VIOLET,
             bgcolor=field_bg,
@@ -256,260 +277,195 @@ def build_auth_screen(
             cursor_color=CYAN,
             border_radius=6,
             content_padding=ft.Padding.symmetric(horizontal=11, vertical=9),
+            error_style=ft.TextStyle(size=9, color=ERROR),
         )
 
-    email_field = text_field()
-    email_field.keyboard_type = ft.KeyboardType.EMAIL
-    email_field.hint_text = "Digite seu e-mail"
-    email_field.visible = False
-    username_field = text_field()
-    username_field.hint_text = "Digite seu nome de usuário"
-    display_name_field = text_field()
-    display_name_field.hint_text = "Como devemos chamar você?"
-    display_name_field.visible = False
-    password_field = text_field(password=True)
-    password_field.hint_text = "Digite sua senha"
-    confirm_field = text_field(password=True)
-    confirm_field.hint_text = "Confirme sua senha"
-    confirm_field.visible = False
-    recovery_token_field = text_field()
-    recovery_token_field.hint_text = "Código de verificação"
-    recovery_token_field.max_length = len(MOCK_RESET_CODE)
-    recovery_token_field.visible = False
-    new_password_field = text_field(password=True)
-    new_password_field.hint_text = "Nova senha (mínimo de 8 caracteres)"
-    new_password_field.visible = False
-    new_password_confirm_field = text_field(password=True)
-    new_password_confirm_field.hint_text = "Confirme a nova senha"
-    new_password_confirm_field.visible = False
+    def label(text: str) -> ft.Text:
+        return ft.Text(text, size=8, color=TEXT, weight=ft.FontWeight.BOLD)
 
-    status = ft.Text("", size=10, color=MUTED, selectable=True)
+    username_field = text_field("Digite seu nome de usuário")
+    display_name_field = text_field("Como devemos chamar você?")
+    password_field = text_field("Digite sua senha", password=True)
+    confirm_field = text_field("Confirme sua senha", password=True)
+    fields = (username_field, display_name_field, password_field, confirm_field)
+    display_name_label = label("Nome de exibição")
+    confirm_label = label("Confirmar senha")
+
+    # Medidor de força da senha (só no cadastro), como no mockup.
+    strength_bars = [
+        ft.Container(expand=True, height=3, border_radius=2, bgcolor="#262832") for _ in range(4)
+    ]
+    strength_text = ft.Text("", size=9, color=MUTED)
+    strength = ft.Column(
+        spacing=5,
+        visible=False,
+        controls=[ft.Row(spacing=4, controls=strength_bars), strength_text],
+    )
+
+    # Erro geral do servidor, numa faixa acima do formulário.
+    banner_text = ft.Text("", size=10, color=ERROR)
+    banner = ft.Container(
+        visible=False,
+        padding=10,
+        border_radius=6,
+        bgcolor="#2A1719",
+        border=ft.Border.all(1, "#5A2A2E"),
+        content=banner_text,
+    )
+    status = ft.Text("", size=10, color=CYAN, visible=False)
+
     title_text = ft.Text("Bem-vindo de volta.", size=27, weight=ft.FontWeight.BOLD, color=TEXT)
     subtitle_text = ft.Text(
         "Seu histórico de treinos está esperando por você.", size=10, color=MUTED
     )
-    submit_button = ft.Button(
-        content=ft.Text("Entrar", size=11, color=TEXT, weight=ft.FontWeight.BOLD),
-        bgcolor=VIOLET,
-        color=TEXT,
-        height=40,
-        expand=True,
-    )
+    submit_button = ft.Button(bgcolor=VIOLET, color=TEXT, height=40, expand=True)
     switch_prompt = ft.Text("Novo no TypeRush?", size=11, color=MUTED)
-    switch_button = ft.TextButton(
-        content=ft.Text("Criar conta", size=11, color=VIOLET, weight=ft.FontWeight.BOLD)
-    )
-    reset_button = ft.TextButton(
-        content=ft.Text("Esqueceu a senha?", size=8, color=VIOLET),
-        visible=PASSWORD_RESET_AVAILABLE,
-    )
+    switch_button = ft.TextButton()
 
-    email_label = ft.Text("E-mail", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False)
-    username_label = ft.Text("Nome de usuário", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
-    display_name_label = ft.Text(
-        "Nome de exibição", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
-    )
-    password_label = ft.Text("Senha", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
-    confirm_label = ft.Text(
-        "Confirmar senha", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
-    )
+    def button_text(text: str) -> ft.Text:
+        return ft.Text(text, size=11, color=TEXT, weight=ft.FontWeight.BOLD)
 
-    def set_mode(register: bool, *, resetting: bool = False) -> None:
-        nonlocal is_registering, is_resetting, reset_code_sent
+    def clear_feedback() -> None:
+        for control in fields:
+            control.error = None
+        banner.visible = False
+        status.visible = False
+
+    def update_strength(_: ft.ControlEvent | None = None) -> None:
+        score, name, details = password_strength(password_field.value or "")
+        color = (ERROR, ERROR, "#E7C35A", GOOD, GOOD)[score]
+        for index, bar in enumerate(strength_bars):
+            bar.bgcolor = color if index < score else "#262832"
+        strength_text.spans = (
+            [
+                ft.TextSpan("Força: ", style=ft.TextStyle(color=MUTED)),
+                ft.TextSpan(name, style=ft.TextStyle(color=color, weight=ft.FontWeight.BOLD)),
+                ft.TextSpan(f" · {details}", style=ft.TextStyle(color=MUTED)),
+            ]
+            if name
+            else []
+        )
+        password_field.error = None
+        check_confirm()
+
+    def check_confirm(_: ft.ControlEvent | None = None) -> None:
+        typed = confirm_field.value or ""
+        if is_registering and typed and typed != (password_field.value or ""):
+            confirm_field.error = "As senhas não coincidem"
+        else:
+            confirm_field.error = None
+        page.update()
+
+    def clear_error(event: ft.ControlEvent) -> None:
+        if event.control.error:
+            event.control.error = None
+            page.update()
+
+    username_field.on_change = clear_error
+    display_name_field.on_change = clear_error
+    password_field.on_change = update_strength
+    confirm_field.on_change = check_confirm
+
+    def set_mode(register: bool) -> None:
+        nonlocal is_registering
         is_registering = register
-        is_resetting = resetting
-        reset_code_sent = False
-        if resetting:
-            title_text.value = "Redefinir senha."
-            subtitle_text.value = "Informe seu e-mail para receber um código de recuperação."
-            submit_label = "Enviar código"
-            switch_label = "Voltar para o login"
-            switch_prompt.value = ""
-        elif register:
+        if register:
             title_text.value = "Crie sua conta."
-            subtitle_text.value = "Salve seu progresso e dispute corridas com amigos."
-            submit_label = "Criar conta"
-            switch_label = "Entrar"
+            subtitle_text.value = "Grátis. Seu primeiro treino já coloca você no ranking."
+            submit_button.content = button_text("Criar conta")
             switch_prompt.value = "Já tem conta?"
+            switch_button.content = button_text("Entrar")
         else:
             title_text.value = "Bem-vindo de volta."
             subtitle_text.value = "Seu histórico de treinos está esperando por você."
-            submit_label = "Entrar"
-            switch_label = "Criar conta"
+            submit_button.content = button_text("Entrar")
             switch_prompt.value = "Novo no TypeRush?"
-        username_field.visible = not resetting
-        username_label.visible = not resetting
+            switch_button.content = button_text("Criar conta")
+        switch_button.content.color = VIOLET
         username_field.hint_text = (
             "3 a 30 letras, números ou _" if register else "Digite seu nome de usuário"
         )
-        email_field.visible = resetting
-        email_label.visible = resetting
-        display_name_field.visible = register and not resetting
-        display_name_label.visible = register and not resetting
-        confirm_field.visible = register and not resetting
-        confirm_label.visible = register and not resetting
-        recovery_token_field.visible = False
-        new_password_field.visible = False
-        new_password_confirm_field.visible = False
-        password_field.visible = not resetting
-        password_label.visible = not resetting
-        reset_button.visible = PASSWORD_RESET_AVAILABLE and not register and not resetting
-        switch_button.visible = True
-        provider_row.visible = OAUTH_AVAILABLE and not resetting
-        provider_buttons.visible = OAUTH_AVAILABLE and not resetting
-        submit_button.content = ft.Text(
-            submit_label,
-            size=11,
-            color=TEXT,
-            weight=ft.FontWeight.BOLD,
-        )
-        switch_button.content = ft.Text(
-            switch_label, size=11, color=VIOLET, weight=ft.FontWeight.BOLD
-        )
-        status.value = ""
-        page.update()
+        for control in (display_name_label, display_name_field, confirm_label, confirm_field):
+            control.visible = register
+        strength.visible = register
+        clear_feedback()
+        update_strength()
+
+    def validate(username: str, display_name: str, password: str) -> bool:
+        """Marca o erro embaixo de cada campo; devolve True se está tudo certo."""
+        if not username:
+            username_field.error = "Digite seu nome de usuário"
+        elif is_registering and not re.fullmatch(USERNAME_PATTERN, username):
+            username_field.error = "Use de 3 a 30 letras, números ou _"
+        if is_registering and len(display_name) > 60:
+            display_name_field.error = "Use até 60 caracteres"
+        if not password:
+            password_field.error = "Digite sua senha"
+        elif is_registering and len(password) < 8:
+            password_field.error = "Use pelo menos 8 caracteres"
+        if is_registering and password != (confirm_field.value or ""):
+            confirm_field.error = "As senhas não coincidem"
+        return not any(control.error for control in fields)
 
     async def submit(_: ft.ControlEvent) -> None:
-        nonlocal is_submitting, reset_code_sent
+        nonlocal is_submitting
         if is_submitting:
             return
-        email = (email_field.value or "").strip()
+        clear_feedback()
         username = (username_field.value or "").strip()
         password = password_field.value or ""
-        if is_resetting and "@" not in email:
-            status.value = "Digite um e-mail válido."
-            status.color = "#F29A9A"
+        display_name = (display_name_field.value or "").strip() or username
+        if not validate(username, display_name, password):
+            if is_registering:
+                banner_text.value = (
+                    "Não foi possível criar sua conta. Corrija os campos destacados."
+                )
+                banner.visible = True
             page.update()
             return
-        if not is_resetting and not username:
-            status.value = "Digite seu nome de usuário."
-            status.color = "#F29A9A"
-            page.update()
-            return
-        if not password and not is_resetting:
-            status.value = "Digite sua senha."
-            status.color = "#F29A9A"
-            page.update()
-            return
-
-        if is_registering:
-            display_name = (display_name_field.value or "").strip() or username
-            if len(display_name) > 60:
-                status.value = "O nome de exibição deve ter até 60 caracteres."
-                status.color = "#F29A9A"
-                page.update()
-                return
-            if not re.fullmatch(USERNAME_PATTERN, username):
-                status.value = "Use de 3 a 30 letras, números ou underline no nome de usuário."
-                status.color = "#F29A9A"
-                page.update()
-                return
-            if len(password) < 8:
-                status.value = "Use uma senha com pelo menos 8 caracteres."
-                status.color = "#F29A9A"
-                page.update()
-                return
-            if password != (confirm_field.value or ""):
-                status.value = "As senhas não coincidem."
-                status.color = "#F29A9A"
-                page.update()
-                return
 
         is_submitting = True
         submit_button.disabled = True
-        submit_button.content = ft.Text(
-            "Criando sua conta…"
-            if is_registering
-            else "Enviando código…"
-            if is_resetting and not reset_code_sent
-            else "Atualizando senha…"
-            if is_resetting
-            else "Entrando…",
-            size=11,
-            color=TEXT,
+        submit_button.content = ft.Row(
+            tight=True,
+            spacing=8,
+            controls=[
+                ft.ProgressRing(width=12, height=12, stroke_width=2, color=TEXT),
+                button_text("Criando sua conta…" if is_registering else "Entrando…"),
+            ],
         )
-        status.value = ""
         page.update()
         try:
-            if is_resetting:
-                if not reset_code_sent:
-                    reset_code_sent = True
-                    recovery_token_field.visible = True
-                    new_password_field.visible = True
-                    new_password_confirm_field.visible = True
-                    submit_button.content = ft.Text(
-                        "Redefinir senha", size=11, color=TEXT, weight=ft.FontWeight.BOLD
-                    )
-                    status.value = (
-                        f"Modo de demonstração: use o código {MOCK_RESET_CODE}. "
-                        "Nenhum e-mail é enviado e a senha não é alterada."
-                    )
-                    status.color = CYAN
-                else:
-                    recovery_token = (recovery_token_field.value or "").strip()
-                    new_password = new_password_field.value or ""
-                    if recovery_token != MOCK_RESET_CODE:
-                        status.value = "Código inválido. Use o código exibido acima."
-                        status.color = "#F29A9A"
-                        return
-                    if len(new_password) < 8:
-                        status.value = "Use uma senha com pelo menos 8 caracteres."
-                        status.color = "#F29A9A"
-                        return
-                    if new_password != (new_password_confirm_field.value or ""):
-                        status.value = "As senhas não coincidem."
-                        status.color = "#F29A9A"
-                        return
-                    set_mode(False)
-                    password_field.value = ""
-                    status.value = "Simulação concluída. A senha não foi gravada na conta Supabase."
-                    status.color = CYAN
-                return
             if is_registering:
                 account = await service.sign_up(
-                    username=username,
-                    display_name=display_name,
-                    password=password,
+                    username=username, display_name=display_name, password=password
                 )
                 if account is None:
                     status.value = "Conta criada. Entre com seu nome de usuário e senha."
-                    status.color = CYAN
+                    status.visible = True
                 else:
                     await on_authenticated(account)
                 return
             account = await service.sign_in(username, password)
             await on_authenticated(account)
         except Exception as error:  # Never display tokens or private auth data.
-            status.value = _auth_error_message(error)
-            status.color = "#F29A9A"
+            message = _auth_error_message(error)
+            if "nome de usuário já está em uso" in message:
+                username_field.error = f"Já existe. Tente {username}_ ou {username}.br"
+                banner_text.value = (
+                    "Não foi possível criar sua conta. Corrija os campos destacados."
+                )
+            else:
+                banner_text.value = message
+            banner.visible = True
         finally:
             is_submitting = False
             submit_button.disabled = False
-            submit_button.content = ft.Text(
-                "Criar conta"
-                if is_registering
-                else "Redefinir senha"
-                if is_resetting and reset_code_sent
-                else "Enviar código"
-                if is_resetting
-                else "Entrar",
-                size=11,
-                color=TEXT,
-                weight=ft.FontWeight.BOLD,
-            )
+            submit_button.content = button_text("Criar conta" if is_registering else "Entrar")
             page.update()
 
-    async def show_reset_note(_: ft.ControlEvent) -> None:
-        set_mode(False, resetting=True)
-
-    def show_provider_note(provider: str) -> None:
-        status.value = f"O login com {provider} ainda não está configurado no Supabase local."
-        status.color = MUTED
-        page.update()
-
     submit_button.on_click = submit
-    switch_button.on_click = lambda _: set_mode(not is_registering if not is_resetting else False)
-    reset_button.on_click = show_reset_note
+    switch_button.on_click = lambda _: set_mode(not is_registering)
 
     brand = ft.Row(
         spacing=0,
@@ -519,71 +475,34 @@ def build_auth_screen(
             ft.Text("_", size=16, color=CYAN, weight=ft.FontWeight.BOLD),
         ],
     )
-    password_heading = ft.Row(
-        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        controls=[password_label, reset_button],
-    )
     form = ft.Column(
-        spacing=9,
+        spacing=7,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         controls=[
             title_text,
             subtitle_text,
             ft.Container(height=4),
-            username_label,
+            banner,
+            label("Nome de usuário"),
             username_field,
             display_name_label,
             display_name_field,
-            email_label,
-            email_field,
-            password_heading,
+            label("Senha"),
             password_field,
-            recovery_token_field,
-            new_password_field,
-            new_password_confirm_field,
+            strength,
             confirm_label,
             confirm_field,
             status,
+            ft.Container(height=4),
             submit_button,
             ft.Row(
                 alignment=ft.MainAxisAlignment.CENTER,
                 spacing=2,
                 controls=[switch_prompt, switch_button],
             ),
-            provider_row := ft.Row(
-                visible=OAUTH_AVAILABLE,
-                spacing=8,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                controls=[
-                    ft.Container(expand=True, height=1, bgcolor=field_border),
-                    ft.Text("ou continue com", size=8, color=FAINT),
-                    ft.Container(expand=True, height=1, bgcolor=field_border),
-                ],
-            ),
-            provider_buttons := ft.Row(
-                visible=OAUTH_AVAILABLE,
-                spacing=7,
-                controls=[
-                    ft.Button(
-                        content=ft.Text("Google", size=9, color=TEXT),
-                        bgcolor=field_bg,
-                        color=TEXT,
-                        expand=True,
-                        height=35,
-                        on_click=lambda _: show_provider_note("Google"),
-                    ),
-                    ft.Button(
-                        content=ft.Text("Discord", size=9, color=TEXT),
-                        bgcolor=field_bg,
-                        color=TEXT,
-                        expand=True,
-                        height=35,
-                        on_click=lambda _: show_provider_note("Discord"),
-                    ),
-                ],
-            ),
         ],
     )
+    set_mode(False)
 
     chart_rows = [
         (0.82, "164"),

@@ -128,11 +128,27 @@ class RoomMemberStatus(StrEnum):
     DISCONNECTED = "disconnected"
 
 
+class TextMode(StrEnum):
+    """Como o texto da corrida é montado (ver ``typerush_core.generator``)."""
+
+    SENTENCES = "sentences"
+    WORDS = "words"
+
+
 class RoomCreate(APIModel):
     name: str = Field(min_length=1, max_length=60)
     is_private: bool = False
     max_players: int = Field(default=8, ge=2, le=8)
     difficulty: TextDifficulty = TextDifficulty.MEDIUM
+    text_mode: TextMode = TextMode.SENTENCES
+
+
+class RoomSettingsPatch(APIModel):
+    """Mudanças do anfitrião antes da corrida; campos omitidos ficam como estão."""
+
+    difficulty: TextDifficulty | None = None
+    text_mode: TextMode | None = None
+    max_players: int | None = Field(default=None, ge=2, le=8)
 
 
 class RoomJoin(APIModel):
@@ -152,6 +168,8 @@ class RoomReadyPatch(APIModel):
 
 class RoomMemberRead(APIModel):
     user_id: UUID
+    username: str | None = None
+    display_name: str | None = None
     status: RoomMemberStatus
     is_ready: bool
     joined_at: datetime
@@ -163,10 +181,12 @@ class RoomRead(APIModel):
     name: str
     code: str | None = None
     host_user_id: UUID
+    host_username: str | None = None
     status: RoomStatus
     is_private: bool
     max_players: int
     difficulty: TextDifficulty = TextDifficulty.MEDIUM
+    text_mode: TextMode = TextMode.SENTENCES
     created_at: datetime
     updated_at: datetime
     members: list[RoomMemberRead]
@@ -224,6 +244,15 @@ class LeaderboardEntry(APIModel):
     is_self: bool = False
 
 
+class RecentTraining(APIModel):
+    """Uma linha do histórico do perfil (só o que a tela mostra)."""
+
+    created_at: datetime
+    difficulty: TextDifficulty
+    net_wpm: float
+    accuracy: float
+
+
 class PlayerStatsRead(APIModel):
     sessions: int
     best_wpm: float
@@ -233,3 +262,4 @@ class PlayerStatsRead(APIModel):
     recent_wpm: list[float]
     best_by_difficulty: dict[str, float]
     global_rank: int | None = None
+    recent_trainings: list[RecentTraining] = []

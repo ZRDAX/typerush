@@ -37,6 +37,8 @@ class RankingScreen(FramedScreen):
         self._period = period
         self._error = error
         self._on_period = on_period
+        self._query = ""
+        self._table_host = ft.Container()
 
     @property
     def is_loading(self) -> bool:
@@ -68,9 +70,29 @@ class RankingScreen(FramedScreen):
             controls=[
                 *(chip(key, label) for key, label in PERIODS),
                 ft.Container(expand=True),
-                ft.Text("Melhor resultado de cada jogador", size=10, color=FAINT),
+                ft.TextField(
+                    hint_text="Procurar jogador no ranking",
+                    prefix_icon=ft.Icons.SEARCH,
+                    width=240,
+                    height=36,
+                    text_size=11,
+                    content_padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                    border_radius=8,
+                    disabled=not self._entries,
+                    on_change=self._search,
+                ),
             ],
         )
+
+    def _search(self, event: ft.ControlEvent) -> None:
+        self._query = (event.control.value or "").strip().lower()
+        self._table_host.content = self._table_for_query()
+        self._table_host.update()
+
+    def matches(self, entry: dict[str, Any]) -> bool:
+        """Filtro da busca: parte do nome ou do @usuário, sem diferenciar maiúsculas."""
+        text = f"{entry.get('display_name') or ''} {entry.get('username') or ''}".lower()
+        return self._query in text
 
     def _content(self) -> list[ft.Control]:
         if self.is_loading:
@@ -86,8 +108,16 @@ class RankingScreen(FramedScreen):
                 )
             ]
         top = [entry for entry in entries if not (entry.get("is_self") and entry["rank"] > 50)]
+        self._table_host.content = self._table_for_query()
+        return [self._podium(top[:3]), self._table_host]
+
+    def _table_for_query(self) -> ft.Container:
+        entries = self._entries or []
+        top = [entry for entry in entries if not (entry.get("is_self") and entry["rank"] > 50)]
         own_outside = [entry for entry in entries if entry.get("is_self") and entry["rank"] > 50]
-        return [self._podium(top[:3]), self._table(top[3:], own_outside)]
+        if self._query:  # buscando: procura em todo mundo, inclusive no pódio
+            return self._table([e for e in top if self.matches(e)], own_outside, searching=True)
+        return self._table(top[3:], own_outside)
 
     def _podium(self, leaders: list[dict[str, Any]]) -> ft.ResponsiveRow:
         # Mesma ordem do mockup: 2º à esquerda, 1º no centro (destacado), 3º à direita.
@@ -145,7 +175,13 @@ class RankingScreen(FramedScreen):
             ),
         )
 
-    def _table(self, rows: list[dict[str, Any]], own_outside: list[dict[str, Any]]) -> ft.Container:
+    def _table(
+        self,
+        rows: list[dict[str, Any]],
+        own_outside: list[dict[str, Any]],
+        *,
+        searching: bool = False,
+    ) -> ft.Container:
         header = _row(
             ["POSIÇÃO", "JOGADOR", "MELHOR", "MÉDIA", "PRECISÃO", "TREINOS"],
             color=FAINT,
@@ -157,7 +193,9 @@ class RankingScreen(FramedScreen):
                 ft.Container(
                     padding=14,
                     content=ft.Text(
-                        "Só o pódio por enquanto. Chame os amigos para treinar!",
+                        "Nenhum jogador com esse nome no ranking."
+                        if searching
+                        else "Só o pódio por enquanto. Chame os amigos para treinar!",
                         size=10,
                         color=MUTED,
                     ),
@@ -172,7 +210,20 @@ class RankingScreen(FramedScreen):
             border=ft.Border.all(1, BORDER),
             border_radius=12,
             bgcolor=CARD,
-            content=ft.Column(spacing=2, controls=body),
+            content=ft.Column(spacing=2, controls=[*body, self._footer(len(rows), searching)]),
+        )
+
+    def _footer(self, shown: int, searching: bool) -> ft.Container:
+        ranked = len([e for e in self._entries or [] if e["rank"] <= 50])
+        text = (
+            f"{shown} resultado(s) para “{self._query}”"
+            if searching
+            else f"Mostrando os {ranked} primeiros colocados · melhor resultado de cada jogador"
+        )
+        return ft.Container(
+            padding=ft.Padding.only(left=10, top=8, bottom=4),
+            border=ft.Border.only(top=ft.BorderSide(1, BORDER)),
+            content=ft.Text(text, size=9, color=FAINT),
         )
 
 

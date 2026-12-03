@@ -16,10 +16,11 @@ from desktop.app.screen import FramedScreen, Navigation, Screen
 
 SETTINGS = Settings(supabase_url="http://supabase", supabase_anon_key="anon")
 PROFILE = {"username": "ana", "display_name": "Ana Lima", "created_at": "2026-10-15T12:00:00Z"}
+_AT = {"created_at": "2026-12-01T10:00:00Z"}
 SESSIONS = [  # do mais recente para o mais antigo, como a API devolve
-    {"net_wpm": 60, "accuracy": 98, "elapsed_seconds": 30, "difficulty": "medium"},
-    {"net_wpm": 72, "accuracy": 96, "elapsed_seconds": 40, "difficulty": "hard"},
-    {"net_wpm": 48, "accuracy": 100, "elapsed_seconds": 50, "difficulty": "medium"},
+    {"net_wpm": 60, "accuracy": 98, "elapsed_seconds": 30, "difficulty": "medium", **_AT},
+    {"net_wpm": 72, "accuracy": 96, "elapsed_seconds": 40, "difficulty": "hard", **_AT},
+    {"net_wpm": 48, "accuracy": 100, "elapsed_seconds": 50, "difficulty": "medium", **_AT},
 ]
 
 
@@ -98,6 +99,7 @@ async def test_stats_route_adds_the_global_rank(monkeypatch) -> None:
 
     assert stats.sessions == 3 and stats.best_wpm == 72
     assert stats.global_rank == 7
+    assert [item.net_wpm for item in stats.recent_trainings] == [60, 72, 48]
 
 
 def test_framed_screens_share_the_frame_and_cannot_be_used_directly() -> None:

@@ -101,6 +101,7 @@ class WordListGenerator(TextGenerator):
 
 # Nome de cada nível como aparece nas telas.
 DIFFICULTY_LABELS = {"easy": "Leve", "medium": "Intermediário", "hard": "Avançado"}
+TEXT_MODE_LABELS = {"sentences": "Frases", "words": "Palavras"}
 
 DIFFICULTY_TITLES = {
     "easy": "Frases leves",

@@ -122,6 +122,8 @@ class SupabaseRest:
                 "invalid_room_name",
                 "invalid_max_players",
                 "invalid_difficulty",
+                "invalid_text_mode",
+                "max_players_below_members",
                 "provide_room_id_or_code",
                 "invalid_preferred_players",
                 "invalid_language",

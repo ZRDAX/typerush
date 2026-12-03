@@ -11,8 +11,10 @@ import flet as ft
 from desktop.app.api_config import API_URL
 from desktop.app.dashboard import build_navigation_sidebar, build_profile_chip
 from desktop.app.multiplayer import build_multiplayer_race
+from desktop.app.room import RoomScreen
+from desktop.app.screen import Navigation
 from desktop.app.services.rooms import RoomsApi
-from typerush_core.generator import DIFFICULTY_LABELS
+from typerush_core.generator import DIFFICULTY_LABELS, TEXT_MODE_LABELS
 
 BACKGROUND = "#0B0D12"
 CARD = "#13151C"
@@ -42,7 +44,7 @@ def build_rooms_screen(
     public_rooms: list[dict[str, Any]] = []
     status = ft.Text("Carregando salas…", size=11, color=MUTED)
     status.size = 9
-    room_status = ft.Text("", size=11, color=MUTED)
+    room_message = ""
     matchmaking_status = ft.Text("Partida rápida · 2 jogadores · português", size=10, color=MUTED)
     matchmaking_timer = ft.Text(
         "PRONTO",
@@ -108,9 +110,7 @@ def build_rooms_screen(
         expand=True,
     )
     private_form = ft.Container(visible=False)
-    room_panel = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO)
     current_room: dict[str, Any] | None = None
-    room_screen: ft.Column | None = None
     room_open = False
     poll_in_progress = False
     matchmaking_active = False
@@ -269,7 +269,8 @@ def build_rooms_screen(
                                     weight=ft.FontWeight.BOLD,
                                 ),
                                 ft.Text(
-                                    f"Anfitrião {str(room['host_user_id'])[:8]}",
+                                    f"Anfitrião @{room.get('host_username') or 'jogador'}"
+                                    f" · {_text_mode_label(room)}",
                                     color=MUTED,
                                     size=8,
                                 ),
@@ -415,14 +416,14 @@ def build_rooms_screen(
         invite_code.value = ""
         await open_room(room)
 
-    async def leave_room() -> None:
-        nonlocal room_open, current_room, room_screen
+    async def close_current_room() -> None:
+        """Sai da sala atual (o anfitrião fecha a sala) sem mudar de tela."""
+        nonlocal room_open, current_room
         if current_room is None:
             return
-        room_open = False
         room = current_room
+        room_open = False
         current_room = None
-        room_screen = None
         try:
             if room["host_user_id"] == profile["id"]:
                 await api.request("DELETE", f"/rooms/{room['id']}")
@@ -430,26 +431,38 @@ def build_rooms_screen(
                 await api.request("POST", f"/rooms/{room['id']}/leave")
         except RuntimeError:
             pass
+
+    async def leave_room() -> None:
+        if current_room is None:
+            return
+        await close_current_room()
         await return_to_lobby()
 
     async def exit_lobby() -> None:
-        nonlocal room_open, current_room, room_screen
         if matchmaking_active:
             await cancel_matchmaking(quiet=True)
-        if current_room is not None:
-            room = current_room
-            room_open = False
-            current_room = None
-            room_screen = None
-            try:
-                if room["host_user_id"] == profile["id"]:
-                    await api.request("DELETE", f"/rooms/{room['id']}")
-                else:
-                    await api.request("POST", f"/rooms/{room['id']}/leave")
-            except RuntimeError:
-                pass
+        await close_current_room()
         page.on_resized = None
         on_back()
+
+    def leave_then(callback: Callable[[], None] | None) -> Callable[[], None] | None:
+        """Ação do menu lateral dentro da sala: sai da sala e depois navega."""
+        if callback is None:
+            return None
+
+        async def go() -> None:
+            await close_current_room()
+            page.on_resized = None
+            callback()
+
+        return lambda: page.run_task(go)
+
+    def show_room_error(error: RuntimeError) -> None:
+        nonlocal room_message
+        room_message = str(error)
+        if current_room is not None:
+            render_room(current_room)
+        page.update()
 
     async def set_ready(is_ready: bool) -> None:
         if current_room is None:
@@ -461,9 +474,7 @@ def build_rooms_screen(
                 payload={"is_ready": is_ready},
             )
         except RuntimeError as error:
-            room_status.value = str(error)
-            room_status.color = "#F29A9A"
-            page.update()
+            show_room_error(error)
             return
         await open_room(room, keep_polling=True)
 
@@ -473,145 +484,67 @@ def build_rooms_screen(
         try:
             await api.request("POST", f"/rooms/{current_room['id']}/start")
         except RuntimeError as error:
-            room_status.value = str(error)
-            room_status.color = "#F29A9A"
-            page.update()
+            show_room_error(error)
+
+    async def update_room_settings(changes: dict[str, Any]) -> None:
+        if current_room is None:
+            return
+        try:
+            room = await api.request(
+                "PATCH", f"/rooms/{current_room['id']}/settings", payload=changes
+            )
+        except RuntimeError as error:
+            show_room_error(error)
+            return
+        await open_room(room, keep_polling=True)
+
+    async def copy_room_code(code: str) -> None:
+        nonlocal room_message
+        try:
+            await ft.Clipboard().set(code)
+        except Exception:  # noqa: BLE001 - área de transferência indisponível
+            room_message = f"Não deu para copiar. O código é {code}."
+        else:
+            room_message = ""
+            page.show_dialog(ft.SnackBar(ft.Text(f"Código {code} copiado.")))
+        if current_room is not None:
+            render_room(current_room)
+        page.update()
 
     async def open_room(room: dict[str, Any], *, keep_polling: bool = False) -> None:
-        nonlocal current_room, room_open, poll_in_progress, room_screen
+        nonlocal current_room, room_open, room_message
         current_room = room
         room_open = True
+        room_message = ""
         page.on_resized = None
-        room_status.value = ""
         render_room(room)
-        if room_screen is None:
-            room_screen = ft.Column(
-                expand=True,
-                scroll=ft.ScrollMode.AUTO,
-                spacing=18,
-                controls=[
-                    ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Text("TypeRush_ · SALA PRIVADA", size=11, color=CYAN),
-                            ft.Button(
-                                content=ft.Text("← Sair para o lobby", color=TEXT),
-                                on_click=lambda _: page.run_task(leave_room),
-                                bgcolor=CARD,
-                            ),
-                        ],
-                    ),
-                    ft.Container(
-                        padding=22,
-                        border_radius=16,
-                        border=ft.Border.all(1, "#252731"),
-                        bgcolor=CARD,
-                        content=room_panel,
-                    ),
-                ],
-            )
-        screen_host.content = room_screen
-        page.title = "TypeRush · Sala"
         page.update()
         if not keep_polling and not poll_in_progress:
             page.run_task(poll_room)
 
     def render_room(room: dict[str, Any]) -> None:
-        is_host = room["host_user_id"] == profile["id"]
-        members = room.get("members", [])
-        ready = any(member["user_id"] == profile["id"] and member["is_ready"] for member in members)
-        member_rows = []
-        for index, member in enumerate(members, start=1):
-            own = member["user_id"] == profile["id"]
-            member_rows.append(
-                ft.Container(
-                    padding=12,
-                    border_radius=9,
-                    bgcolor=CARD_SOFT,
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Text(
-                                profile.get("username", "Você") if own else f"Jogador {index}",
-                                color=TEXT,
-                                size=12,
-                            ),
-                            ft.Text(
-                                "Pronto" if member["is_ready"] else "Aguardando",
-                                color=CYAN if member["is_ready"] else MUTED,
-                                size=10,
-                            ),
-                        ],
-                    ),
-                )
-            )
-        can_start = len(members) >= 2 and all(member["is_ready"] for member in members)
-        room_panel.controls = [
-            ft.Row(
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                wrap=True,
-                controls=[
-                    ft.Column(
-                        spacing=4,
-                        controls=[
-                            ft.Text(room["name"], size=23, color=TEXT, weight=ft.FontWeight.BOLD),
-                            ft.Text(
-                                f"{room['member_count']}/{room['max_players']} jogadores · "
-                                f"{'Privada' if room['is_private'] else 'Pública'} · "
-                                f"Texto {_difficulty_label(room).lower()}",
-                                size=11,
-                                color=MUTED,
-                            ),
-                        ],
-                    ),
-                    ft.Text(
-                        f"Código: {room['code']}" if room.get("code") else "",
-                        size=13,
-                        color=CYAN,
-                        selectable=True,
-                    ),
-                ],
-            ),
-            ft.Text("JOGADORES", size=10, color=MUTED),
-            ft.Column(spacing=8, controls=member_rows),
-            ft.ResponsiveRow(
-                columns=12,
-                spacing=10,
-                run_spacing=8,
-                controls=[
-                    ft.Container(
-                        col={ft.ResponsiveRowBreakpoint.XS: 12, ft.ResponsiveRowBreakpoint.MD: 6},
-                        content=ft.Button(
-                            content=ft.Text(
-                                "Cancelar pronto" if ready else "Estou pronto", color=TEXT
-                            ),
-                            on_click=lambda _: page.run_task(set_ready, not ready),
-                            bgcolor=CYAN if ready else VIOLET,
-                            color=TEXT,
-                        ),
-                    ),
-                    ft.Container(
-                        col={ft.ResponsiveRowBreakpoint.XS: 12, ft.ResponsiveRowBreakpoint.MD: 6},
-                        content=ft.Button(
-                            content=ft.Text("Iniciar corrida", color=TEXT),
-                            on_click=lambda _: page.run_task(start_room),
-                            disabled=not is_host or not can_start,
-                            bgcolor=VIOLET,
-                            color=TEXT,
-                        ),
-                    ),
-                ],
-            ),
-            room_status,
-            ft.Button(
-                content=ft.Text("Sair da sala", color=TEXT),
-                on_click=lambda _: page.run_task(leave_room),
-                bgcolor=CARD,
-            ),
-        ]
+        navigation = Navigation(
+            on_home=leave_then(on_back),
+            on_practice=leave_then(on_practice),
+            on_rooms=lambda: page.run_task(leave_room),
+            on_ranking=leave_then(on_ranking),
+            on_profile=leave_then(on_profile),
+            on_settings=leave_then(on_settings),
+        )
+        RoomScreen(
+            profile,
+            navigation,
+            room=room,
+            message=room_message,
+            on_ready=lambda value: page.run_task(set_ready, value),
+            on_start=lambda: page.run_task(start_room),
+            on_leave=lambda: page.run_task(leave_room),
+            on_settings=lambda changes: page.run_task(update_room_settings, changes),
+            on_copy_code=lambda code: page.run_task(copy_room_code, code),
+        ).show(page, screen_host)
 
     async def poll_room() -> None:
-        nonlocal poll_in_progress, room_open, current_room
+        nonlocal poll_in_progress, room_open, current_room, room_message
         poll_in_progress = True
         try:
             while room_open:
@@ -626,8 +559,8 @@ def build_rooms_screen(
                 except RuntimeError as error:
                     if not room_open or current_room is None or current_room["id"] != room_id:
                         return
-                    room_status.value = str(error)
-                    room_status.color = "#F29A9A"
+                    room_message = str(error)
+                    render_room(current_room)
                     try:
                         page.update()
                     except RuntimeError:
@@ -1040,3 +973,8 @@ def build_rooms_screen(
 def _difficulty_label(room: dict[str, Any]) -> str:
     """Nome do nível escolhido pelo anfitrião (salas antigas são intermediárias)."""
     return DIFFICULTY_LABELS.get(str(room.get("difficulty") or "medium"), "Intermediário")
+
+
+def _text_mode_label(room: dict[str, Any]) -> str:
+    """Frases ou palavras soltas, como o anfitrião escolheu."""
+    return TEXT_MODE_LABELS.get(str(room.get("text_mode") or "sentences"), "Frases")

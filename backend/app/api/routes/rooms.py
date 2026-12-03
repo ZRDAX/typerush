@@ -1,9 +1,16 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 
-from backend.app.api.schemas import RoomCreate, RoomJoin, RoomLeaveResult, RoomRead, RoomReadyPatch
+from backend.app.api.schemas import (
+    RoomCreate,
+    RoomJoin,
+    RoomLeaveResult,
+    RoomRead,
+    RoomReadyPatch,
+    RoomSettingsPatch,
+)
 from backend.app.core.auth import CurrentUser, get_current_user
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.supabase_rest import SupabaseRest
@@ -11,10 +18,6 @@ from backend.app.core.supabase_rest import SupabaseRest
 router = APIRouter(prefix="/rooms", tags=["rooms"])
 UserDep = Annotated[CurrentUser, Depends(get_current_user)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
-_ROOM_SELECT = (
-    "id,name,code,host_user_id,status,is_private,max_players,difficulty,created_at,updated_at,"
-    "room_members(user_id,status,is_ready,joined_at,last_seen_at)"
-)
 
 
 def _rest(settings: Settings, user: CurrentUser) -> SupabaseRest:
@@ -30,29 +33,13 @@ def _room_read(data: dict) -> RoomRead:
 
 
 async def _fetch_room(rest: SupabaseRest, room_id: UUID) -> RoomRead:
-    rows = await rest.request(
-        "GET",
-        "rooms",
-        params={"id": f"eq.{room_id}", "select": _ROOM_SELECT, "limit": "1"},
-    )
-    if not rows:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
-    return _room_read(rows[0])
+    # Pela função do banco: ela traz os nomes dos jogadores, que o RLS de users esconde.
+    return _room_read(await rest.rpc("room_get", payload={"p_room_id": str(room_id)}))
 
 
 @router.get("", response_model=list[RoomRead], summary="List public rooms waiting for players")
 async def list_rooms(user: UserDep, settings: SettingsDep) -> list[RoomRead]:
-    rows = await _rest(settings, user).request(
-        "GET",
-        "rooms",
-        params={
-            "is_private": "eq.false",
-            "status": "eq.waiting",
-            "select": _ROOM_SELECT,
-            "order": "created_at.desc",
-            "limit": "50",
-        },
-    )
+    rows = await _rest(settings, user).rpc("room_list", payload={})
     return [_room_read(row) for row in rows]
 
 
@@ -65,6 +52,7 @@ async def create_room(request: RoomCreate, user: UserDep, settings: SettingsDep)
             "p_is_private": request.is_private,
             "p_max_players": request.max_players,
             "p_difficulty": request.difficulty.value,
+            "p_text_mode": request.text_mode.value,
         },
     )
     return _room_read(result)
@@ -103,6 +91,26 @@ async def set_room_ready(
     result = await _rest(settings, user).rpc(
         "room_set_ready",
         payload={"p_room_id": str(room_id), "p_is_ready": request.is_ready},
+    )
+    return _room_read(result)
+
+
+@router.patch("/{room_id}/settings", response_model=RoomRead)
+async def update_room_settings(
+    room_id: UUID,
+    request: RoomSettingsPatch,
+    user: UserDep,
+    settings: SettingsDep,
+) -> RoomRead:
+    """O anfitrião ajusta nível, tipo de texto e vagas enquanto a sala espera."""
+    result = await _rest(settings, user).rpc(
+        "room_update_settings",
+        payload={
+            "p_room_id": str(room_id),
+            "p_difficulty": request.difficulty.value if request.difficulty else None,
+            "p_text_mode": request.text_mode.value if request.text_mode else None,
+            "p_max_players": request.max_players,
+        },
     )
     return _room_read(result)
 

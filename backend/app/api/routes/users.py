@@ -7,6 +7,7 @@ from backend.app.api.schemas import (
     PlayerStatsRead,
     ProfileCreate,
     ProfilePatch,
+    RecentTraining,
     SoloTrainingSessionCreate,
     SoloTrainingSessionRead,
     UserProfile,
@@ -17,6 +18,9 @@ from backend.app.core.auth import CurrentUser, get_current_user
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.supabase_rest import SupabaseRest
 from backend.app.domain.stats import PlayerStats
+
+# Quantos treinos aparecem na lista "Últimos treinos" do perfil.
+RECENT_TRAININGS = 6
 
 router = APIRouter(prefix="/users/me", tags=["users"])
 _PROFILE_FIELDS = "id,username,email,display_name,avatar_url,created_at,updated_at"
@@ -219,7 +223,7 @@ async def get_player_stats(user: UserDep, settings: SettingsDep) -> PlayerStatsR
         "solo_sessions",
         params={
             "user_id": f"eq.{user.id}",
-            "select": "net_wpm,accuracy,elapsed_seconds,difficulty",
+            "select": "net_wpm,accuracy,elapsed_seconds,difficulty,created_at",
             "order": "created_at.desc",
             "limit": "1000",
         },
@@ -236,4 +240,14 @@ async def get_player_stats(user: UserDep, settings: SettingsDep) -> PlayerStatsR
         recent_wpm=list(stats.recent_wpm),
         best_by_difficulty=stats.best_by_difficulty,
         global_rank=own.rank if own else None,
+        # Os mais recentes primeiro, como o histórico de partidas do mockup.
+        recent_trainings=[
+            RecentTraining(
+                created_at=row["created_at"],
+                difficulty=row["difficulty"],
+                net_wpm=row["net_wpm"],
+                accuracy=row["accuracy"],
+            )
+            for row in (rows or [])[:RECENT_TRAININGS]
+        ],
     )

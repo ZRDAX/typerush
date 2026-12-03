@@ -42,8 +42,8 @@ Ordem sugerida: 1 → 2 → 3 → 4 → 5, seguindo o caminho de uma tecla digit
 | Medir WPM, precisão e erros em tempo real | Treino (barra de métricas) | `TypingSession`, `TypingMetrics` | 1 |
 | Mostrar o resultado com gráfico de ritmo | Resultado | `TrainingResultScreen` | 5 |
 | Guardar o histórico de treinos | Painel | `AccountApi`, tabela `solo_sessions` | 3, 4 |
-| Personalizar o cursor e preferências | Ajustes | `CaretRenderer` e subclasses, `AccountApi` | 4, 5 |
-| Criar e entrar em salas com código; o anfitrião escolhe o nível do texto | Salas | `RoomsApi`, `RoomCreate`, rotas de salas | 3, 4 |
+| Personalizar o cursor e preferências | Ajustes | `SettingsScreen`, `CaretRenderer` e subclasses, `AccountApi` | 4, 5 |
+| Criar e entrar em salas com código; o anfitrião escolhe nível, tipo de texto e vagas | Salas e Sala | `RoomScreen`, `RoomsApi`, `RoomCreate`, `RoomSettingsPatch` | 3, 4, 5 |
 | Corrida em tempo real (2 a 8 jogadores) | Corrida | `MultiplayerManager`, `MultiplayerRoom`, `MultiplayerConnection` | 2, 4 |
 | Ranking dos treinos (hoje, semana, sempre) | Ranking | `RankingScreen`, `StatsApi`, função `leaderboard` no banco | 3, 4, 5 |
 | Perfil com estatísticas e evolução | Perfil | `ProfileScreen`, `PlayerStats`, `StatsApi` | 3, 4, 5 |
@@ -52,7 +52,7 @@ Ordem sugerida: 1 → 2 → 3 → 4 → 5, seguindo o caminho de uma tecla digit
 
 | Requisito | Como foi atendido | Parte |
 |---|---|---|
-| Estável, sem travamentos | Motor recusa entradas inválidas; corrida termina mesmo se alguém cair; reconexão mantém o progresso; 67 testes automáticos | 1, 2 |
+| Estável, sem travamentos | Motor recusa entradas inválidas; corrida termina mesmo se alguém cair; reconexão mantém o progresso; 74 testes automáticos | 1, 2 |
 | Interface clara e minimalista | Tema escuro, poucas cores, tudo em português, funções inacabadas escondidas, layout que se adapta à janela | 5 |
 | Seguro | Senha fica no Supabase Auth; token verificado na API; RLS faz cada usuário ver só os próprios dados; o ranking só expõe o resumo de cada jogador, nunca os treinos | 3 |
 | Justo na competição | Métricas da corrida calculadas no servidor, não no app do jogador | 2 |
@@ -137,6 +137,8 @@ classDiagram
     Screen <|-- FramedScreen
     FramedScreen <|-- RankingScreen
     FramedScreen <|-- ProfileScreen
+    FramedScreen <|-- RoomScreen
+    FramedScreen <|-- SettingsScreen
 
     class PlayerStats {
         <<frozen dataclass>>
@@ -166,6 +168,7 @@ classDiagram
 | Herança | `APIModel` → todos os modelos da API; `ApiClient` → `AccountApi`, `RoomsApi`, `StatsApi`; `Screen` → `FramedScreen` → `RankingScreen`, `ProfileScreen` | 3, 4, 5 |
 | Polimorfismo | `RoomsApi._error_message` sobrescreve o da base; cada `CaretRenderer` desenha o cursor de um jeito | 4, 5 |
 | Classe abstrata | `Screen`, `FramedScreen` e `CaretRenderer` (`ABC` + `@abstractmethod`) | 5 |
+| Propriedades calculadas | `RoomScreen.is_host`, `can_start` e `waiting_for` derivam tudo do estado da sala, sem guardar cópia | 5 |
 | Template Method | `CaretRenderer.render` fixa a ordem; as subclasses só implementam `_caret`; `TextGenerator.generate` sorteia e as subclasses só implementam `_is_complete` e `_compose`; `FramedScreen.build` monta a moldura e as telas só implementam `_body` | 1, 5 |
 | Factory | `caret_renderer("block")` e `text_generator("hard")` devolvem o objeto certo; `MultiplayerConnection.open()`; `PlayerStats.from_sessions(...)` | 1, 3, 4, 5 |
 
@@ -221,11 +224,12 @@ classDiagram
 
 **Conceitos para mostrar:**
 - **Herança:** `APIModel` herda de `BaseModel` (Pydantic) e define uma regra comum (`extra="forbid"`: campos desconhecidos são recusados). Todos os modelos (`RoomCreate`, `UserSettings`…) herdam dela. `SoloTrainingSessionRead` herda de `SoloTrainingSessionCreate` e só acrescenta campos.
-- **Enumerações:** `CaretStyle`, `RoomStatus`, `TextDifficulty` limitam os valores aceitos. Exemplo: o nível da sala (`RoomCreate.difficulty`) é um `TextDifficulty`; se o app mandar `"impossivel"`, a API recusa sem nenhum `if` escrito à mão, e o banco confere de novo dentro de `room_create`.
+- **Enumerações:** `CaretStyle`, `RoomStatus`, `TextDifficulty`, `TextMode` limitam os valores aceitos. Exemplo: o nível da sala (`RoomCreate.difficulty`) é um `TextDifficulty`; se o app mandar `"impossivel"`, a API recusa sem nenhum `if` escrito à mão, e o banco confere de novo dentro de `room_create`.
 - **Objeto de valor imutável:** `CurrentUser` (`frozen=True`) representa o usuário logado; o token tem `repr=False` para nunca aparecer em logs.
 - **Encapsulamento:** `SupabaseRest` guarda a URL e os cabeçalhos em atributos privados; as rotas só chamam `request()` e `rpc()`.
 - **Segurança no banco:** as políticas RLS (Row Level Security) fazem cada usuário só enxergar os próprios dados, mesmo que alguém chame o banco direto.
 - **Ranking sem vazar dados:** como o RLS esconde os treinos dos outros, o ranking usa a função `app_private.leaderboard` no banco (migration `20261203150000_leaderboard.sql`). Ela roda com permissão especial (`SECURITY DEFINER`), mas devolve só o resumo de cada jogador (nome, melhor WPM, médias) e sempre inclui a linha de quem pediu, mesmo fora do top 50. Visitantes sem login não conseguem chamá-la.
+- **Mesma ideia na sala:** `room_get` e `room_list` (migration `20261203200000_room_settings.sql`) mostram o nome dos jogadores da sala sem liberar o perfil inteiro de ninguém. `room_update_settings` só aceita o anfitrião, e só antes da corrida começar.
 - **Método de classe como fábrica:** `PlayerStats.from_sessions(linhas)` faz todas as contas do perfil (média, recorde, tempo total, recordes por nível) e devolve um objeto imutável (`frozen=True`). A rota `/users/me/stats` só busca os treinos e chama a fábrica.
 
 **Demonstração:** abrir `http://127.0.0.1:8001/docs` (documentação gerada automaticamente a partir das classes de modelo) e rodar `python -m pytest tests/test_auth.py tests/test_room_schemas.py tests/test_ranking_profile.py -v`.
@@ -259,7 +263,7 @@ classDiagram
 
 ## Parte 5 — Interface e telas
 
-**Arquivos:** [`desktop/app/screen.py`](../desktop/app/screen.py), [`desktop/app/results.py`](../desktop/app/results.py), [`desktop/app/caret.py`](../desktop/app/caret.py), [`ranking.py`](../desktop/app/ranking.py), [`profile.py`](../desktop/app/profile.py) e as telas em `desktop/app/` (`training.py`, `dashboard.py`, `social.py`, `settings.py`, `multiplayer.py`).
+**Arquivos:** [`desktop/app/screen.py`](../desktop/app/screen.py), [`desktop/app/results.py`](../desktop/app/results.py), [`desktop/app/caret.py`](../desktop/app/caret.py), [`ranking.py`](../desktop/app/ranking.py), [`profile.py`](../desktop/app/profile.py), [`room.py`](../desktop/app/room.py), [`settings.py`](../desktop/app/settings.py), [`widgets.py`](../desktop/app/widgets.py) e as telas em `desktop/app/` (`training.py`, `dashboard.py`, `social.py`, `settings.py`, `multiplayer.py`).
 
 **O que faz:** telas em Flet: login, treino, resultado, painel, salas, corrida, ranking, perfil e ajustes. Tudo em português, com layout que se adapta ao tamanho da janela.
 
@@ -268,14 +272,15 @@ classDiagram
 - **Tela como objeto:** `TrainingResultScreen` recebe as métricas no construtor e divide a montagem em métodos (`_header`, `_speed_card`, `_pace_card`, `_summary_card`), em vez de uma função gigante.
 - **Polimorfismo com Template Method:** o jogador escolhe o estilo do cursor (linha, bloco ou sublinhado). `CaretRenderer.render` sempre faz "cursor e depois o resto do texto"; cada subclasse (`LineCaret`, `BlockCaret`, `UnderlineCaret`) só implementa `_caret`. A tela de treino e a prévia dos ajustes usam a mesma classe, sem nenhum `if` de estilo.
 - **Fábrica:** `caret_renderer("block")` escolhe a subclasse a partir da preferência salva.
-- **Herança em dois níveis (Template Method):** `FramedScreen` herda de `Screen` e monta a moldura comum (menu lateral, título e cartão do jogador). `RankingScreen` e `ProfileScreen` herdam de `FramedScreen` e só implementam `_body()`, o miolo da tela. O `heading` do perfil é uma `@property` que mostra o nome do jogador.
+- **Herança em dois níveis (Template Method):** `FramedScreen` herda de `Screen` e monta a moldura comum (menu lateral, título e cartão do jogador). `RankingScreen`, `ProfileScreen`, `RoomScreen` e `SettingsScreen` herdam de `FramedScreen` e só implementam `_body()`, o miolo da tela. A moldura foi feita uma vez e reaproveitada quatro vezes. O `heading` do perfil é uma `@property` que mostra o nome do jogador.
 - **Estados da tela:** `RankingScreen` mostra "carregando", erro, lista vazia ou o ranking, conforme os dados recebidos no construtor; o pódio segue o mockup (2º, 1º, 3º) e a linha "VOCÊ" fica fixa no fim quando o jogador está fora do top 50.
 
 **Demonstração:** abrir o app (`Iniciar-TypeRush.bat`), fazer um treino até a tela de resultado, ir em Ajustes, trocar o estilo do cursor e mostrar a prévia mudando. Depois abrir Ranking (trocar entre Hoje, Semana e Sempre) e Perfil.
 
 **Perguntas prováveis:**
 - *Qual a vantagem do cursor polimórfico?* Para criar um novo estilo basta uma nova subclasse; o código do treino e dos ajustes não muda.
-- *Todas as telas já são classes?* Não. Resultado, ranking e perfil já são; treino, painel e salas ainda são funções que montam a tela. É o próximo passo natural: transformar cada uma em uma subclasse de `Screen`.
+- *Todas as telas já são classes?* Quase. Resultado, ranking, perfil, sala e ajustes já são; treino, painel e o lobby ainda são funções que montam a tela. O próximo passo natural é transformar essas três em subclasses de `FramedScreen`.
+- *A tela da sala fala com a API?* Não. `RoomScreen` só desenha e recebe *callbacks* (`on_ready`, `on_start`, `on_settings`…). Quem chama a API é a tela de salas. Assim a mesma classe serve para o anfitrião e para os convidados, e dá para testar sem servidor.
 
 ---
 

@@ -62,16 +62,18 @@ async def test_host_choice_is_sent_to_the_database(monkeypatch) -> None:
             "p_is_private": True,
             "p_max_players": 4,
             "p_difficulty": "hard",
+            "p_text_mode": "sentences",
         },
     )
 
 
-def test_race_text_uses_the_level_chosen_by_the_host(monkeypatch) -> None:
+def test_race_text_uses_the_level_and_text_type_chosen_by_the_host(monkeypatch) -> None:
     other = str(uuid4())
     room = {
         "id": str(uuid4()),
         "status": "in_game",
         "difficulty": "easy",
+        "text_mode": "words",
         "room_members": [
             {"user_id": str(USER.id), "is_ready": True},
             {"user_id": other, "is_ready": True},
@@ -94,7 +96,7 @@ def test_race_text_uses_the_level_chosen_by_the_host(monkeypatch) -> None:
     ):
         pass
 
-    generator.assert_called_once_with("easy")
+    generator.assert_called_once_with("easy", mode="words")
     assert connect.await_args.kwargs["text"] == "texto leve"
 
 

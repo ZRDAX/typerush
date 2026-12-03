@@ -55,6 +55,12 @@ class FramedScreen(Screen):
         self._profile = profile
         self._navigation = navigation
 
+    def show(self, page: ft.Page, host: ft.Container) -> ft.Control:
+        # Mesmo respiro em volta da moldura, venha a tela de onde vier
+        # (a tela de salas, por exemplo, zera o espaçamento da página).
+        page.padding = 24
+        return super().show(page, host)
+
     def build(self) -> ft.Row:
         from desktop.app.dashboard import (
             BORDER,
