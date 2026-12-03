@@ -52,7 +52,7 @@ Ordem sugerida: 1 → 2 → 3 → 4 → 5, seguindo o caminho de uma tecla digit
 
 | Requisito | Como foi atendido | Parte |
 |---|---|---|
-| Estável, sem travamentos | Motor recusa entradas inválidas; corrida termina mesmo se alguém cair; reconexão mantém o progresso; 74 testes automáticos | 1, 2 |
+| Estável, sem travamentos | Motor recusa entradas inválidas; corrida termina mesmo se alguém cair; reconexão mantém o progresso; 79 testes automáticos | 1, 2 |
 | Interface clara e minimalista | Tema escuro, poucas cores, tudo em português, funções inacabadas escondidas, layout que se adapta à janela | 5 |
 | Seguro | Senha fica no Supabase Auth; token verificado na API; RLS faz cada usuário ver só os próprios dados; o ranking só expõe o resumo de cada jogador, nunca os treinos | 3 |
 | Justo na competição | Métricas da corrida calculadas no servidor, não no app do jogador | 2 |
@@ -275,7 +275,7 @@ classDiagram
 - **Herança em dois níveis (Template Method):** `FramedScreen` herda de `Screen` e monta a moldura comum (menu lateral, título e cartão do jogador). `RankingScreen`, `ProfileScreen`, `RoomScreen` e `SettingsScreen` herdam de `FramedScreen` e só implementam `_body()`, o miolo da tela. A moldura foi feita uma vez e reaproveitada quatro vezes. O `heading` do perfil é uma `@property` que mostra o nome do jogador.
 - **Estados da tela:** `RankingScreen` mostra "carregando", erro, lista vazia ou o ranking, conforme os dados recebidos no construtor; o pódio segue o mockup (2º, 1º, 3º) e a linha "VOCÊ" fica fixa no fim quando o jogador está fora do top 50.
 
-**Demonstração:** abrir o app (`Iniciar-TypeRush.bat`), fazer um treino até a tela de resultado, ir em Ajustes, trocar o estilo do cursor e mostrar a prévia mudando. Depois abrir Ranking (trocar entre Hoje, Semana e Sempre) e Perfil.
+**Demonstração:** abrir o app (`init-typerush.bat`), fazer um treino até a tela de resultado, ir em Ajustes, trocar o estilo do cursor e mostrar a prévia mudando. Depois abrir Ranking (trocar entre Hoje, Semana e Sempre) e Perfil.
 
 **Perguntas prováveis:**
 - *Qual a vantagem do cursor polimórfico?* Para criar um novo estilo basta uma nova subclasse; o código do treino e dos ajustes não muda.
@@ -286,8 +286,7 @@ classDiagram
 
 ## Como rodar para a apresentação
 
-1. Instalar dependências (uma vez): ver a seção *Preparação* do [README](../README.md).
-2. Dar dois cliques em `Iniciar-TypeRush.bat`: ele sobe a API e abre o aplicativo.
-3. Testes automatizados: `python -m pytest -v` (todos devem passar).
+1. Dar dois cliques em `init-typerush.bat`. Na primeira vez ele instala o Python (se faltar), o ambiente e as dependências; depois abre o aplicativo direto.
+2. Testes automatizados: `python -m pytest -v` (todos devem passar).
 
 Ensaiem a apresentação com o app aberto antes do dia: login e salas dependem de internet, porque o banco fica no Supabase.
