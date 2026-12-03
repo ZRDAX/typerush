@@ -8,6 +8,7 @@ from uuid import UUID
 import flet as ft
 
 from desktop.app.api_config import API_URL
+from desktop.app.race_results import RaceResultScreen, format_seconds
 from desktop.app.services.multiplayer import MultiplayerConnection
 
 BACKGROUND = "#0B0D12"
@@ -19,12 +20,13 @@ VIOLET = "#9471FF"
 CYAN = "#42CAD4"
 
 # Sequence resyncs are handled automatically by the connection and need no message.
-_SILENT_REJECTIONS = {"duplicate", "out_of_order"}
+_SILENT_REJECTIONS = {"duplicate", "out_of_order", "match_completed"}
 _REJECTION_MESSAGES = {
     "rate_limited": "Digitação rápida demais: algumas teclas foram ignoradas.",
     "game_not_started": "Aguarde a largada para começar a digitar.",
     "game_not_ready": "Aguarde a largada para começar a digitar.",
     "already_completed": "Você já concluiu a corrida.",
+    "time_up": "O tempo acabou.",
     "invalid_key": "Esse caractere não é aceito na corrida.",
 }
 _DEFAULT_REJECTION_MESSAGE = "Uma tecla não foi registrada. Continue digitando."
@@ -64,8 +66,21 @@ async def build_multiplayer_race(
     self_user_id: str | None = None
     players_state: dict[str, dict[str, Any]] = {}
     exit_requested = False
+    race_deadline: float | None = None  # relógio local (loop) em que o tempo acaba
+    clock_task: asyncio.Task[None] | None = None
+    results_shown = False
 
     status = ft.Text("Conectando à sala…", color=MUTED, size=15)
+    clock = ft.Text(
+        "--:--",
+        color=TEXT,
+        size=24,
+        weight=ft.FontWeight.BOLD,
+        font_family="JetBrains Mono",
+        font_family_fallback=["Consolas", "monospace"],
+        tooltip="Tempo restante: ao acabar, vence quem digitou mais",
+    )
+    body = ft.Container(expand=True)
     countdown = ft.Text("Aguardando jogadores", color=VIOLET, size=24, weight=ft.FontWeight.BOLD)
     target_view = ft.Text(
         "",
@@ -188,6 +203,37 @@ async def build_multiplayer_race(
 
     input_field.on_change = send_input
 
+    def start_clock(remaining: float) -> None:
+        """Cronômetro regressivo a partir do tempo que o servidor informou."""
+        nonlocal race_deadline, clock_task
+        race_deadline = asyncio.get_running_loop().time() + max(0.0, float(remaining))
+        clock.value = format_seconds(remaining)
+        if clock_task is None or clock_task.done():
+            clock_task = asyncio.create_task(tick_clock())
+
+    async def tick_clock() -> None:
+        while race_deadline is not None and not results_shown and not exit_requested:
+            left = race_deadline - asyncio.get_running_loop().time()
+            clock.value = format_seconds(left + 0.999)
+            clock.color = "#F29A9A" if left <= 10 else TEXT
+            page.update()
+            if left <= 0:
+                return
+            await asyncio.sleep(0.25)
+
+    def show_results(results: list[dict[str, Any]], reason: str | None) -> None:
+        nonlocal results_shown, race_started
+        results_shown, race_started = True, False
+        input_field.disabled = True
+        screen = RaceResultScreen(
+            results,
+            self_user_id=self_user_id,
+            reason=reason,
+            on_exit=(lambda: page.run_task(exit_race)) if on_exit is not None else None,
+        )
+        page.title = screen.title
+        body.content = screen.build()
+
     async def exit_race(_: ft.ControlEvent | None = None) -> None:
         nonlocal exit_requested
         exit_requested = True
@@ -235,6 +281,10 @@ async def build_multiplayer_race(
                             ]
                         )
                         render_target(input_value)
+                        if race_started and event.get("remaining_seconds") is not None:
+                            start_clock(event["remaining_seconds"])
+                        if event.get("phase") == "completed" and event.get("results"):
+                            show_results(event["results"], None)
                     elif event_type == "countdown":
                         remaining = int(event.get("remaining", 0))
                         countdown.value = "Largada!" if remaining == 0 else f"Começa em {remaining}"
@@ -243,6 +293,7 @@ async def build_multiplayer_race(
                         input_field.disabled = False
                         countdown.value = "Digite!"
                         focus_input = True
+                        start_clock(float(event.get("time_limit") or 0))
                     elif event_type == "player_progress":
                         known = players_state.get(event["user_id"], {})
                         players_state[event["user_id"]] = {
@@ -263,9 +314,8 @@ async def build_multiplayer_race(
                     elif event_type == "player_connected":
                         status.value = "Jogadores conectados à sala"
                     elif event_type == "match_completed":
-                        race_started = False
-                        input_field.disabled = True
-                        countdown.value = "Todos concluíram"
+                        countdown.value = "Corrida encerrada"
+                        show_results(event.get("results") or [], event.get("reason"))
                     elif event_type == "input_rejected":
                         message = rejection_message(event.get("reason"))
                         if message is not None:
@@ -332,6 +382,20 @@ async def build_multiplayer_race(
                             alignment=ft.MainAxisAlignment.END,
                             controls=[
                                 countdown,
+                                ft.Container(
+                                    padding=ft.Padding.symmetric(horizontal=12, vertical=4),
+                                    border_radius=10,
+                                    bgcolor=CARD,
+                                    border=ft.Border.all(1, "#20222B"),
+                                    content=ft.Row(
+                                        spacing=6,
+                                        tight=True,
+                                        controls=[
+                                            ft.Icon(ft.Icons.TIMER_OUTLINED, color=MUTED, size=18),
+                                            clock,
+                                        ],
+                                    ),
+                                ),
                                 ft.Button(
                                     content=ft.Text("← Voltar às salas", color=TEXT),
                                     on_click=exit_race,
@@ -380,10 +444,11 @@ async def build_multiplayer_race(
             ),
         ],
     )
+    body.content = race_screen
     if screen_host is not None:
-        screen_host.content = race_screen
+        screen_host.content = body
     else:
-        page.add(race_screen)
+        page.add(body)
     page.update()
     page.run_task(connect_and_listen)
 

@@ -8,13 +8,18 @@ from uuid import UUID
 
 from fastapi import WebSocket
 
-from backend.app.domain.multiplayer import MultiplayerPlayer, MultiplayerRoom, RacePhase
+from backend.app.domain.multiplayer import (
+    FinishReason,
+    MultiplayerPlayer,
+    MultiplayerRoom,
+    RacePhase,
+)
 from typerush_core.typing import TypingSession
 
 _FULL_ROOM_COUNTDOWN = 3.0
 _WAIT_FOR_PLAYERS_COUNTDOWN = 10.0
 # Recusas em que o servidor já está certo e o cliente não precisa se ajustar.
-_NO_RESYNC = {"duplicate", "already_completed"}
+_NO_RESYNC = {"duplicate", "already_completed", "match_completed", "time_up"}
 
 
 @dataclass
@@ -94,11 +99,16 @@ class MultiplayerManager:
                 return
             state.sockets.pop(user_key, None)
             state.last_activity = time.monotonic()
-            # The game stays in memory so a reconnecting player keeps their progress.
-            finished = self._finish_if_done(state)
-        await self.broadcast(room_id, {"type": "player_disconnected", "user_id": user_key})
-        if finished:
-            await self.broadcast(room_id, {"type": "match_completed"})
+            # A corrida continua na memória: quem reconectar mantém o progresso, e ela
+            # termina quando alguém completar o texto ou o tempo acabar.
+        await self.broadcast(
+            room_id,
+            {
+                "type": "player_disconnected",
+                "user_id": user_key,
+                "name": state.names.get(user_key),
+            },
+        )
 
     async def handle_input(
         self,
@@ -156,14 +166,16 @@ class MultiplayerManager:
                     "corrected_errors": metrics.corrected_errors,
                     "completed": metrics.completed,
                 }
-                finished = metrics.completed and self._finish_if_done(state)
+                # O primeiro a completar o texto encerra a corrida para todos.
+                finished = metrics.completed and game.finish(now, FinishReason.FIRST_FINISHED)
+                completed_event = self._completed_event(state) if finished else None
         if outcome != "accepted" or metrics is None:
             if resync:
                 await self._send_snapshot(room_key, state, user_key, game.text)
             return rejection
         await self.broadcast(room_id, event)
-        if finished:
-            await self.broadcast(room_id, {"type": "match_completed"})
+        if completed_event is not None:
+            await self.broadcast(room_id, completed_event)
         return {"type": "input_accepted", "next_sequence": sequence + 1}
 
     async def broadcast(self, room_id: UUID, event: dict[str, Any]) -> None:
@@ -204,6 +216,11 @@ class MultiplayerManager:
             "connected_user_ids": list(state.sockets),
             "players": self._players_snapshot(game, user_id, state.names) if game else [],
             "self_typed_text": own.session.typed_text if own else "",
+            "time_limit": game.time_limit if game else None,
+            "remaining_seconds": game.remaining_seconds(time.monotonic()) if game else None,
+            "results": self._completed_event(state)["results"]
+            if game and game.phase is RacePhase.COMPLETED
+            else None,
             "next_sequence": own.last_sequence + 1 if own else 0,
         }
         try:
@@ -254,29 +271,29 @@ class MultiplayerManager:
             game.started_at = time.monotonic()
             for player in game.players.values():
                 player.session.started_at = game.started_at
-        await self.broadcast(UUID(room_key), {"type": "race_started", "started_at": time.time()})
+        await self.broadcast(
+            UUID(room_key),
+            {"type": "race_started", "started_at": time.time(), "time_limit": game.time_limit},
+        )
+        # Cronômetro: acabou o tempo, vence quem preencheu mais.
+        await asyncio.sleep(game.time_limit)
+        async with state.lock:
+            if state.game is not game or not game.finish(time.monotonic(), FinishReason.TIME_UP):
+                return
+            completed_event = self._completed_event(state)
+        await self.broadcast(UUID(room_key), completed_event)
 
     @staticmethod
-    def _finish_if_done(state: RoomConnections) -> bool:
-        """End the race once every player still connected has finished.
-
-        Players who never connected or left mid-race must not keep the match open forever.
-        Must be called while holding ``state.lock``.
-        """
+    def _completed_event(state: RoomConnections) -> dict[str, Any]:
+        """Fim da corrida: motivo e a classificação com as estatísticas de cada um."""
         game = state.game
-        if game is None or game.phase is not RacePhase.IN_GAME:
-            return False
-        finished_ids = {
-            user_id
-            for user_id, player in game.players.items()
-            if player.session.completed_at is not None
+        return {
+            "type": "match_completed",
+            "reason": game.finish_reason,
+            "results": [
+                result.to_event(state.names.get(result.user_id)) for result in game.results()
+            ],
         }
-        if not finished_ids:
-            return False
-        if all(user_id in finished_ids for user_id in game.players if user_id in state.sockets):
-            game.phase = RacePhase.COMPLETED
-            return True
-        return False
 
     @staticmethod
     def _players_snapshot(

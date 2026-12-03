@@ -56,34 +56,50 @@ def test_countdown_waits_for_missing_players_and_shortens_when_room_is_full() ->
     asyncio.run(scenario())
 
 
-def test_match_ends_when_a_ready_player_never_connects() -> None:
+def test_first_player_to_finish_ends_the_race_with_everyones_stats() -> None:
     async def scenario() -> None:
         manager, room_id = MultiplayerManager(), uuid4()
         alice, bob = FakeWebSocket(), FakeWebSocket()
         await _start_race(manager, room_id, {ALICE: alice, BOB: bob})
 
+        await _type(manager, room_id, BOB, "a")
         await _type(manager, room_id, ALICE, "ab")
-        assert "match_completed" not in alice.types()
 
-        await _type(manager, room_id, BOB, "ab")
-        assert "match_completed" in alice.types()
         assert manager._rooms[str(room_id)].game.phase is RacePhase.COMPLETED
+        completed = [event for event in bob.events if event["type"] == "match_completed"]
+        assert len(completed) == 1  # Bob não precisa terminar: a corrida acabou para todos
+        results = completed[0]["results"]
+        assert completed[0]["reason"] == "first_finished"
+        assert [(r["user_id"], r["place"], r["completed"]) for r in results][:2] == [
+            (str(ALICE), 1, True),
+            (str(BOB), 2, False),
+        ]
+        assert results[1]["progress"] == 50.0
+
+        # Depois do fim, ninguém digita mais.
+        late = await manager.handle_input(room_id, BOB, sequence=1, action="key", key="b")
+        assert late["reason"] == "match_completed"
 
     asyncio.run(scenario())
 
 
-def test_match_ends_when_the_last_unfinished_player_disconnects() -> None:
+def test_time_up_ends_the_race_and_ranks_by_progress() -> None:
     async def scenario() -> None:
         manager, room_id = MultiplayerManager(), uuid4()
-        alice, bob, carol = FakeWebSocket(), FakeWebSocket(), FakeWebSocket()
-        await _start_race(manager, room_id, {ALICE: alice, BOB: bob, CAROL: carol})
+        alice, bob = FakeWebSocket(), FakeWebSocket()
+        for user, socket in {ALICE: alice, BOB: bob}.items():
+            await manager.connect(room_id, user, socket, member_ids=MEMBERS, text="abcd")
+        state = manager._rooms[str(room_id)]
+        state.game.countdown_ends_at = time.time()  # largada imediata
+        state.game.time_limit = 0.3  # corrida curtinha para o teste
+        await asyncio.sleep(0.25)
+        await _type(manager, room_id, BOB, "abc")
+        await _type(manager, room_id, ALICE, "a")
+        await asyncio.wait_for(state.countdown_task, timeout=3)
 
-        await _type(manager, room_id, ALICE, "ab")
-        await _type(manager, room_id, BOB, "ab")
-        assert "match_completed" not in alice.types()
-
-        await manager.disconnect(room_id, CAROL, carol)
-        assert "match_completed" in alice.types()
+        completed = [event for event in alice.events if event["type"] == "match_completed"]
+        assert completed and completed[0]["reason"] == "time_up"
+        assert completed[0]["results"][0]["user_id"] == str(BOB)  # preencheu mais
 
     asyncio.run(scenario())
 
