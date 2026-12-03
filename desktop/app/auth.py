@@ -295,8 +295,10 @@ def build_auth_screen(
         height=40,
         expand=True,
     )
-    switch_prompt = ft.Text("Novo no TypeRush?", size=8, color=MUTED)
-    switch_button = ft.TextButton(content=ft.Text("Criar conta", size=9, color=VIOLET))
+    switch_prompt = ft.Text("Novo no TypeRush?", size=11, color=MUTED)
+    switch_button = ft.TextButton(
+        content=ft.Text("Criar conta", size=11, color=VIOLET, weight=ft.FontWeight.BOLD)
+    )
     reset_button = ft.TextButton(
         content=ft.Text("Esqueceu a senha?", size=8, color=VIOLET),
         visible=PASSWORD_RESET_AVAILABLE,
@@ -361,7 +363,9 @@ def build_auth_screen(
             color=TEXT,
             weight=ft.FontWeight.BOLD,
         )
-        switch_button.content = ft.Text(switch_label, size=9, color=VIOLET)
+        switch_button.content = ft.Text(
+            switch_label, size=11, color=VIOLET, weight=ft.FontWeight.BOLD
+        )
         status.value = ""
         page.update()
 
@@ -541,6 +545,11 @@ def build_auth_screen(
             confirm_field,
             status,
             submit_button,
+            ft.Row(
+                alignment=ft.MainAxisAlignment.CENTER,
+                spacing=2,
+                controls=[switch_prompt, switch_button],
+            ),
             provider_row := ft.Row(
                 visible=OAUTH_AVAILABLE,
                 spacing=8,
@@ -640,11 +649,8 @@ def build_auth_screen(
                 form,
                 ft.Container(expand=True),
                 ft.Row(
-                    spacing=3,
+                    alignment=ft.MainAxisAlignment.END,
                     controls=[
-                        switch_prompt,
-                        switch_button,
-                        ft.Container(expand=True),
                         ft.TextButton(
                             content=ft.Text("Continuar como visitante", size=8, color=MUTED),
                             on_click=lambda _: on_back(),
