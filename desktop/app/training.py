@@ -6,6 +6,7 @@ from uuid import uuid4
 import flet as ft
 
 from desktop.app.api_config import API_URL
+from typerush_core.generator import DIFFICULTY_TITLES, text_generator
 from typerush_core.typing import TypingMetrics, TypingSession
 
 from .auth import AuthenticatedAccount, DesktopAuthService, build_auth_screen
@@ -13,8 +14,6 @@ from .caret import caret_renderer
 from .dashboard import build_dashboard
 from .results import TrainingResultScreen
 from .services.account import AccountApi
-from .services.api_client import ApiError
-from .services.texts import TextLibrary
 from .settings import build_settings_screen
 from .social import build_rooms_screen
 
@@ -47,7 +46,6 @@ async def build_training(page: ft.Page) -> None:
     last_sample_at: float | None = None
     auth_service = DesktopAuthService()
     account_api = AccountApi(API_URL)
-    text_library = TextLibrary(API_URL)
     authenticated_account: AuthenticatedAccount | None = None
     result_save_started = False
     preferences: dict[str, Any] = {
@@ -84,7 +82,6 @@ async def build_training(page: ft.Page) -> None:
     async def fetch_text() -> None:
         nonlocal session, text_record, result_shown, last_sample_at, session_id
         nonlocal result_save_started
-        focus_input = False
         result_shown = False
         result_save_started = False
         result_persist_status.value = ""
@@ -93,51 +90,25 @@ async def build_training(page: ft.Page) -> None:
         if screen_host is not None and training_screen is not None:
             screen_host.content = training_screen
             page.title = "TypeRush · Treino"
-        first_download = not text_library.has_texts(selected_difficulty)
-        status_text.value = (
-            "Conectando ao servidor… na primeira vez pode levar até 1 minuto."
-            if first_download
-            else "Carregando texto de treino…"
-        )
+        text_record = {
+            "id": None,
+            "title": DIFFICULTY_TITLES.get(selected_difficulty, "Treino solo"),
+            "content": text_generator(selected_difficulty).generate(),
+            "language": "pt-BR",
+            "difficulty": selected_difficulty,
+        }
+        session_id = uuid4()
+        session = TypingSession(text_record["content"])
+        target_view.spans = [ft.TextSpan(text=text_record["content"])]
+        input_field.value = ""
+        input_field.max_length = len(text_record["content"])
+        input_field.disabled = False
+        progress_bar.value = 0
+        status_text.value = "Digite o texto exatamente como aparece acima."
         status_text.color = MUTED
-        input_field.disabled = True
+        update_metrics(session.metrics(time.monotonic()), render_text=True)
         page.update()
-        try:
-            previous_id = text_record["id"] if text_record is not None else None
-            text_record = await text_library.random_text(
-                selected_difficulty, exclude_id=previous_id
-            )
-            session_id = uuid4()
-            session = TypingSession(text_record["content"])
-            target_view.spans = [ft.TextSpan(text=text_record["content"])]
-            input_field.value = ""
-            input_field.max_length = len(text_record["content"])
-            input_field.disabled = False
-            progress_bar.value = 0
-            status_text.value = "Digite o texto exatamente como aparece acima."
-            update_metrics(session.metrics(time.monotonic()), render_text=True)
-            focus_input = True
-        except (ApiError, KeyError, ValueError):
-            session = None
-            text_record = None
-            target_view.spans = []
-            status_text.value = (
-                "Não foi possível carregar um texto. Verifique a conexão e clique em Novo texto."
-            )
-            status_text.color = "#F29A9A"
-        page.update()
-        if focus_input:
-            await input_field.focus()
-        if first_download and focus_input:
-            page.run_task(preload_other_difficulties)
-
-    async def preload_other_difficulties() -> None:
-        """Download the other difficulties in the background so switching is instant."""
-        for difficulty in ("easy", "medium", "hard"):
-            try:
-                await text_library.load(difficulty)
-            except (ApiError, KeyError, ValueError):
-                return
+        await input_field.focus()
 
     def update_metrics(metrics: TypingMetrics, *, render_text: bool = False) -> None:
         nonlocal result_shown, result_save_started
@@ -515,7 +486,7 @@ async def build_training(page: ft.Page) -> None:
             return
         payload = {
             "id": str(session_id),
-            "text_id": text_record["id"],
+            "text_id": text_record.get("id"),
             "text_title": text_record.get("title"),
             "language": text_record["language"],
             "difficulty": text_record["difficulty"],

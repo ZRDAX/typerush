@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import flet as ft
 import pytest
@@ -9,7 +9,6 @@ from desktop.app.screen import Screen
 from desktop.app.services.account import AccountApi
 from desktop.app.services.api_client import ApiClient, ApiError
 from desktop.app.services.rooms import RoomsApi
-from desktop.app.services.texts import TextLibrary
 from typerush_core.typing import TypingSession
 
 
@@ -66,19 +65,3 @@ def test_result_screen_shows_itself_in_the_host_and_sets_the_title() -> None:
 
     assert host.content is content
     assert page.title == "TypeRush · Resultado"
-
-
-@pytest.mark.asyncio
-async def test_text_library_downloads_once_and_avoids_repeating_the_text() -> None:
-    texts = [{"id": "a", "content": "primeiro"}, {"id": "b", "content": "segundo"}]
-    library = TextLibrary("http://api.test")
-    library._send = AsyncMock(return_value=texts)  # type: ignore[method-assign]
-
-    assert not library.has_texts("medium")
-    for _ in range(5):
-        text = await library.random_text("medium", exclude_id="a")
-        assert text["id"] == "b"
-
-    assert library.has_texts("medium")
-    library._send.assert_awaited_once()
-    assert library._send.await_args.kwargs["params"]["difficulty"] == "medium"

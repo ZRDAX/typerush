@@ -1,13 +1,13 @@
 import json
-import random
 from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from backend.app.core.auth import verify_supabase_token
 from backend.app.core.config import get_settings
-from backend.app.core.supabase_rest import SupabasePublicRest, SupabaseRest
+from backend.app.core.supabase_rest import SupabaseRest
 from backend.app.websocket.manager import multiplayer_manager
+from typerush_core.generator import text_generator
 
 router = APIRouter(tags=["multiplayer"])
 _PROTOCOL = "typerush"
@@ -49,18 +49,7 @@ async def room_websocket(websocket: WebSocket, room_id: UUID) -> None:
         member_ids = [str(member["user_id"]) for member in members if member.get("is_ready")]
         if len(member_ids) < 2 or str(user.id) not in member_ids:
             raise PermissionError("room_membership_required")
-        text = random.choice(
-            await SupabasePublicRest(settings).get(
-                "typing_texts",
-                params={
-                    "select": "content",
-                    "is_active": "eq.true",
-                    "language": "eq.pt-BR",
-                    "difficulty": "eq.medium",
-                    "limit": "100",
-                },
-            )
-        )["content"]
+        text = text_generator("medium").generate()
     except PermissionError as exc:
         await websocket.close(code=4403, reason=str(exc))
         return

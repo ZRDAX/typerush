@@ -38,7 +38,7 @@ Ordem sugerida: 1 → 2 → 3 → 4 → 5, seguindo o caminho de uma tecla digit
 | Requisito | Onde aparece no app | Classes principais | Parte |
 |---|---|---|---|
 | Acesso via login e cadastro | Tela de entrada | `DesktopAuthService`, `CurrentUser` | 3, 4 |
-| Treino solo com texto sorteado | Treino | `TypingSession` | 1, 5 |
+| Treino solo com texto gerado na hora, sem repetir | Treino | `TextGenerator` e subclasses, `TypingSession` | 1, 5 |
 | Medir WPM, precisão e erros em tempo real | Treino (barra de métricas) | `TypingSession`, `TypingMetrics` | 1 |
 | Mostrar o resultado com gráfico de ritmo | Resultado | `TrainingResultScreen` | 5 |
 | Guardar o histórico de treinos | Painel | `AccountApi`, tabela `solo_sessions` | 3, 4 |
@@ -146,14 +146,14 @@ classDiagram
 | Herança | `APIModel` → todos os modelos da API; `ApiClient` → `AccountApi`, `RoomsApi` | 3, 4 |
 | Polimorfismo | `RoomsApi._error_message` sobrescreve o da base; cada `CaretRenderer` desenha o cursor de um jeito | 4, 5 |
 | Classe abstrata | `Screen` e `CaretRenderer` (`ABC` + `@abstractmethod`) | 5 |
-| Template Method | `CaretRenderer.render` fixa a ordem; as subclasses só implementam `_caret` | 5 |
-| Factory | `caret_renderer("block")` devolve o objeto certo; `MultiplayerConnection.open()` | 4, 5 |
+| Template Method | `CaretRenderer.render` fixa a ordem; as subclasses só implementam `_caret`; `TextGenerator.generate` sorteia e as subclasses só implementam `_compose` | 1, 5 |
+| Factory | `caret_renderer("block")` e `text_generator("hard")` devolvem o objeto certo; `MultiplayerConnection.open()` | 1, 4, 5 |
 
 ---
 
 ## Parte 1 — Motor de digitação
 
-**Arquivos:** [`typerush_core/typing.py`](../typerush_core/typing.py) e os testes em [`tests/test_typing_engine.py`](../tests/test_typing_engine.py).
+**Arquivos:** [`typerush_core/typing.py`](../typerush_core/typing.py), [`typerush_core/generator.py`](../typerush_core/generator.py), [`typerush_core/words.py`](../typerush_core/words.py) e os testes em [`tests/test_typing_engine.py`](../tests/test_typing_engine.py) e [`tests/test_text_generator.py`](../tests/test_text_generator.py).
 
 **O que faz:** recebe cada tecla, compara com o texto alvo e calcula WPM líquido, WPM bruto, precisão, erros e progresso. É usado tanto no treino solo (no aplicativo) quanto nas corridas (no servidor): **a mesma classe, reutilizada em dois lugares**.
 
@@ -163,6 +163,7 @@ classDiagram
 - **Propriedade (`@property`):** `typed_text` é calculado a partir do `_buffer`, sem expor a lista interna.
 - **Validação no construtor:** `__post_init__` impede criar uma sessão com texto vazio.
 - **Objeto imutável:** `TypingMetrics` é `frozen=True`. Ela é uma "foto" das métricas num instante e ninguém consegue alterar depois.
+- **Gerador de textos (classe abstrata + Template Method + fábrica):** cada texto é montado na hora com palavras sorteadas, então não se repete. `TextGenerator.generate()` sempre sorteia as palavras (sem repetir as 15 mais recentes) e depois chama `_compose`. `WordListGenerator` junta palavras soltas (níveis Leve e Intermediário); `SentenceGenerator` monta frases com maiúscula, vírgula e pontuação (Avançado). A função `text_generator("hard")` escolhe a subclasse certa.
 
 **Demonstração:** rodar `python -m pytest tests/test_typing_engine.py -v` e mostrar os testes de fórmula de WPM e de correção com backspace.
 
