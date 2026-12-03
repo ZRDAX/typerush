@@ -134,6 +134,8 @@ def build_dashboard(
     on_logout: Callable[[], None],
     on_ranking: Callable[[], None] | None = None,
     on_profile: Callable[[], None] | None = None,
+    global_rank: int | None = None,
+    rank_loaded: bool = False,
 ) -> ft.Row:
     history_loaded = sessions is not None
     sessions = sessions or []
@@ -275,6 +277,15 @@ def build_dashboard(
         ),
     )
 
+    # Posição real no ranking dos treinos (o jogo não tem sistema de elo).
+    if not rank_loaded:
+        rank_title, rank_copy = "—", "Carregando sua posição…"
+    elif global_rank is not None:
+        rank_title = f"#{global_rank} no ranking"
+        rank_copy = "Pelo seu melhor WPM líquido nos treinos"
+    else:
+        rank_title, rank_copy = "Sem posição ainda", "Complete um treino para entrar no ranking"
+
     rank_card = ft.Container(
         col={ft.ResponsiveRowBreakpoint.XS: 12, ft.ResponsiveRowBreakpoint.MD: 4},
         padding=16,
@@ -287,7 +298,7 @@ def build_dashboard(
                 ft.Row(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     controls=[
-                        ft.Text("RANK COMPETITIVO", size=8, color=MUTED),
+                        ft.Text("RANKING GLOBAL", size=8, color=MUTED),
                         ft.Icon(ft.Icons.EMOJI_EVENTS, size=14, color=VIOLET),
                     ],
                 ),
@@ -300,25 +311,21 @@ def build_dashboard(
                             border_radius=10,
                             bgcolor="#282239",
                             alignment=ft.Alignment(0, 0),
-                            content=ft.Icon(ft.Icons.DIAMOND_OUTLINED, size=20, color=VIOLET),
+                            content=ft.Icon(ft.Icons.LEADERBOARD, size=20, color=VIOLET),
                         ),
                         ft.Column(
                             spacing=1,
                             controls=[
-                                ft.Text(
-                                    "Ainda sem elo", size=14, color=TEXT, weight=ft.FontWeight.BOLD
-                                ),
-                                ft.Text(
-                                    "Participe de uma corrida para começar", size=8, color=MUTED
-                                ),
+                                ft.Text(rank_title, size=14, color=TEXT, weight=ft.FontWeight.BOLD),
+                                ft.Text(rank_copy, size=8, color=MUTED),
                             ],
                         ),
                     ],
                 ),
                 ft.Container(height=1, bgcolor=BORDER),
                 ft.Button(
-                    content=ft.Text("Ver salas disponíveis", size=9, color=TEXT),
-                    on_click=lambda _: on_rooms(),
+                    content=ft.Text("Abrir ranking", size=9, color=TEXT),
+                    on_click=lambda _: (on_ranking or on_rooms)(),
                     bgcolor=SURFACE,
                     color=TEXT,
                 ),
@@ -411,9 +418,17 @@ def build_dashboard(
         spacing=9,
         controls=[
             header,
-            ft.ResponsiveRow(columns=12, spacing=10, run_spacing=10, controls=[hero, rank_card]),
             ft.ResponsiveRow(
-                columns=12, spacing=8, run_spacing=8, controls=[stat_group, daily_card]
+                columns=12,
+                spacing=10,
+                run_spacing=10,
+                controls=[hero, rank_card],
+            ),
+            ft.ResponsiveRow(
+                columns=12,
+                spacing=8,
+                run_spacing=8,
+                controls=[stat_group, daily_card],
             ),
             ft.ResponsiveRow(
                 columns=12,
@@ -512,20 +527,26 @@ def _achievement_card(sessions: list[dict[str, Any]], loaded: bool, failed: bool
     best_wpm = max((float(item.get("net_wpm", 0)) for item in sessions), default=0)
     best_accuracy = max((float(item.get("accuracy", 0)) for item in sessions), default=0)
     milestones = [
-        ("Primeiro treino", min(len(sessions), 1), 1, "1 / 1", "Conquistado"),
+        (
+            "Primeiro treino",
+            min(len(sessions), 1),
+            1,
+            f"{min(len(sessions), 1)} / 1",
+            "Conquistado" if sessions else "Meta: 1 treino",
+        ),
         (
             "Precisão de 95%",
             min(best_accuracy, 95),
             95,
-            f"{best_accuracy:.1f}%",
+            f"{best_accuracy:.1f}%" if sessions else "—",
             "Conquistado" if best_accuracy >= 95 else "Meta: 95%",
         ),
         (
             "Marca de 100 WPM",
             min(best_wpm, 100),
             100,
-            f"{best_wpm:.0f} WPM",
-            "Conquistado" if best_wpm >= 100 else "Meta: 100",
+            f"{best_wpm:.0f} WPM" if sessions else "—",
+            "Conquistado" if best_wpm >= 100 else "Meta: 100 WPM",
         ),
     ]
     rows: list[ft.Control] = []

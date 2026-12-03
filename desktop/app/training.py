@@ -406,16 +406,22 @@ async def build_training(page: ft.Page) -> None:
         if authenticated_account is None or screen_host is None:
             return
         account = authenticated_account
-        try:
-            sessions = await account_api.get_solo_sessions(account.access_token)
-        except RuntimeError:
-            sessions = None
+        # Histórico e posição no ranking chegam juntos (duas chamadas em paralelo).
+        sessions_result, stats_result = await asyncio.gather(
+            account_api.get_solo_sessions(account.access_token),
+            StatsApi(account.access_token, API_URL).player_stats(),
+            return_exceptions=True,
+        )
+        sessions = None if isinstance(sessions_result, BaseException) else sessions_result
+        stats = {} if isinstance(stats_result, BaseException) else stats_result
         if authenticated_account is not account or screen_host.content is not dashboard:
             return
         screen_host.content = build_dashboard(
             account.profile,
             sessions=sessions,
             history_error=sessions is None,
+            global_rank=stats.get("global_rank"),
+            rank_loaded=True,
             on_practice=restore_training,
             on_rooms=lambda: page.run_task(open_rooms),
             on_settings=lambda: page.run_task(open_settings),
