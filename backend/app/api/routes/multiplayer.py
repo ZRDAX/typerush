@@ -36,7 +36,7 @@ async def room_websocket(websocket: WebSocket, room_id: UUID) -> None:
             "rooms",
             params={
                 "id": f"eq.{room_id}",
-                "select": "id,status,room_members(user_id,is_ready)",
+                "select": "id,status,difficulty,room_members(user_id,is_ready)",
                 "limit": "1",
             },
         )
@@ -49,7 +49,8 @@ async def room_websocket(websocket: WebSocket, room_id: UUID) -> None:
         member_ids = [str(member["user_id"]) for member in members if member.get("is_ready")]
         if len(member_ids) < 2 or str(user.id) not in member_ids:
             raise PermissionError("room_membership_required")
-        text = text_generator("medium").generate()
+        # O texto da corrida segue o nível que o anfitrião escolheu ao criar a sala.
+        text = text_generator(room.get("difficulty") or "medium").generate()
     except PermissionError as exc:
         await websocket.close(code=4403, reason=str(exc))
         return

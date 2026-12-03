@@ -17,8 +17,8 @@ from desktop.app.dashboard import (
     build_line_chart_png,
 )
 from desktop.app.screen import FramedScreen, Navigation
+from typerush_core.generator import DIFFICULTY_LABELS
 
-DIFFICULTY_LABELS = (("easy", "Leve"), ("medium", "Intermediário"), ("hard", "Avançado"))
 _MONTHS = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
 
 
@@ -209,7 +209,7 @@ class ProfileScreen(FramedScreen):
                     ),
                 ],
             )
-            for key, label in DIFFICULTY_LABELS
+            for key, label in DIFFICULTY_LABELS.items()
         ]
         return ft.Container(
             col={ft.ResponsiveRowBreakpoint.XS: 12, ft.ResponsiveRowBreakpoint.MD: 4},

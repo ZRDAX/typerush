@@ -132,6 +132,7 @@ class RoomCreate(APIModel):
     name: str = Field(min_length=1, max_length=60)
     is_private: bool = False
     max_players: int = Field(default=8, ge=2, le=8)
+    difficulty: TextDifficulty = TextDifficulty.MEDIUM
 
 
 class RoomJoin(APIModel):
@@ -165,6 +166,7 @@ class RoomRead(APIModel):
     status: RoomStatus
     is_private: bool
     max_players: int
+    difficulty: TextDifficulty = TextDifficulty.MEDIUM
     created_at: datetime
     updated_at: datetime
     members: list[RoomMemberRead]

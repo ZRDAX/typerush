@@ -99,6 +99,9 @@ class WordListGenerator(TextGenerator):
         return " ".join(chosen)
 
 
+# Nome de cada nível como aparece nas telas.
+DIFFICULTY_LABELS = {"easy": "Leve", "medium": "Intermediário", "hard": "Avançado"}
+
 DIFFICULTY_TITLES = {
     "easy": "Frases leves",
     "medium": "Frases do dia a dia",

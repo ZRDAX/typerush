@@ -12,6 +12,7 @@ from desktop.app.api_config import API_URL
 from desktop.app.dashboard import build_navigation_sidebar, build_profile_chip
 from desktop.app.multiplayer import build_multiplayer_race
 from desktop.app.services.rooms import RoomsApi
+from typerush_core.generator import DIFFICULTY_LABELS
 
 BACKGROUND = "#0B0D12"
 CARD = "#13151C"
@@ -97,6 +98,14 @@ def build_rooms_screen(
         value="4",
         options=[ft.DropdownOption(key=str(size), text=str(size)) for size in (2, 4, 6, 8)],
         width=110,
+    )
+    room_difficulty = ft.Dropdown(
+        label="Nível do texto",
+        value="medium",
+        options=[
+            ft.DropdownOption(key=key, text=label) for key, label in DIFFICULTY_LABELS.items()
+        ],
+        expand=True,
     )
     private_form = ft.Container(visible=False)
     room_panel = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO)
@@ -243,10 +252,9 @@ def build_rooms_screen(
             padding=ft.Padding.symmetric(horizontal=12, vertical=10),
             border_radius=8,
             bgcolor=CARD_SOFT,
+            # Sem wrap: no Flutter uma linha com wrap não aceita filhos com expand.
             content=ft.Row(
                 spacing=9,
-                wrap=True,
-                run_spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
                     ft.Container(
@@ -280,7 +288,7 @@ def build_rooms_screen(
                     ),
                     ft.Container(
                         expand=2,
-                        content=ft.Text("—", size=9, color=MUTED),
+                        content=ft.Text(_difficulty_label(room), size=9, color=MUTED),
                     ),
                     ft.Container(
                         expand=2,
@@ -363,6 +371,7 @@ def build_rooms_screen(
                     "name": name,
                     "is_private": private_room.value,
                     "max_players": int(player_count.value or "4"),
+                    "difficulty": room_difficulty.value or "medium",
                 },
             )
         except RuntimeError as error:
@@ -548,7 +557,8 @@ def build_rooms_screen(
                             ft.Text(room["name"], size=23, color=TEXT, weight=ft.FontWeight.BOLD),
                             ft.Text(
                                 f"{room['member_count']}/{room['max_players']} jogadores · "
-                                f"{'Privada' if room['is_private'] else 'Pública'}",
+                                f"{'Privada' if room['is_private'] else 'Pública'} · "
+                                f"Texto {_difficulty_label(room).lower()}",
                                 size=11,
                                 color=MUTED,
                             ),
@@ -680,6 +690,7 @@ def build_rooms_screen(
                 vertical_alignment=ft.CrossAxisAlignment.END,
                 controls=[player_count, ft.Container(expand=True)],
             ),
+            ft.Row(controls=[room_difficulty]),
             ft.Row(
                 spacing=8,
                 controls=[
@@ -911,15 +922,15 @@ def build_rooms_screen(
                                     controls=[
                                         ft.Container(
                                             expand=4,
-                                            content=ft.Text("ROOM", size=8, color=MUTED),
+                                            content=ft.Text("SALA", size=8, color=MUTED),
                                         ),
                                         ft.Container(
                                             expand=3,
-                                            content=ft.Text("PLAYERS", size=8, color=MUTED),
+                                            content=ft.Text("JOGADORES", size=8, color=MUTED),
                                         ),
                                         ft.Container(
                                             expand=2,
-                                            content=ft.Text("TEXT", size=8, color=MUTED),
+                                            content=ft.Text("NÍVEL", size=8, color=MUTED),
                                         ),
                                         ft.Container(
                                             expand=2,
@@ -1024,3 +1035,8 @@ def build_rooms_screen(
             ft.Container(expand=True, padding=ft.Padding.only(left=20), content=screen),
         ],
     )
+
+
+def _difficulty_label(room: dict[str, Any]) -> str:
+    """Nome do nível escolhido pelo anfitrião (salas antigas são intermediárias)."""
+    return DIFFICULTY_LABELS.get(str(room.get("difficulty") or "medium"), "Intermediário")

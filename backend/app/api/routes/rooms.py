@@ -12,7 +12,7 @@ router = APIRouter(prefix="/rooms", tags=["rooms"])
 UserDep = Annotated[CurrentUser, Depends(get_current_user)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 _ROOM_SELECT = (
-    "id,name,code,host_user_id,status,is_private,max_players,created_at,updated_at,"
+    "id,name,code,host_user_id,status,is_private,max_players,difficulty,created_at,updated_at,"
     "room_members(user_id,status,is_ready,joined_at,last_seen_at)"
 )
 
@@ -64,6 +64,7 @@ async def create_room(request: RoomCreate, user: UserDep, settings: SettingsDep)
             "p_name": request.name,
             "p_is_private": request.is_private,
             "p_max_players": request.max_players,
+            "p_difficulty": request.difficulty.value,
         },
     )
     return _room_read(result)

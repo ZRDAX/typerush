@@ -17,6 +17,7 @@ class RoomsApi(ApiClient):
         "private_room_requires_code": "Esta sala exige um código de convite.",
         "already_in_active_room": "Você já está em outra sala ativa.",
         "already_in_matchmaking_queue": "Você já está na fila de partidas.",
+        "invalid_difficulty": "Escolha um nível de texto válido.",
     }
 
     def __init__(self, access_token: str, api_url: str) -> None:

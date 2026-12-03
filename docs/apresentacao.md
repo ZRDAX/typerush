@@ -43,7 +43,7 @@ Ordem sugerida: 1 → 2 → 3 → 4 → 5, seguindo o caminho de uma tecla digit
 | Mostrar o resultado com gráfico de ritmo | Resultado | `TrainingResultScreen` | 5 |
 | Guardar o histórico de treinos | Painel | `AccountApi`, tabela `solo_sessions` | 3, 4 |
 | Personalizar o cursor e preferências | Ajustes | `CaretRenderer` e subclasses, `AccountApi` | 4, 5 |
-| Criar e entrar em salas com código | Salas | `RoomsApi`, rotas de salas | 3, 4 |
+| Criar e entrar em salas com código; o anfitrião escolhe o nível do texto | Salas | `RoomsApi`, `RoomCreate`, rotas de salas | 3, 4 |
 | Corrida em tempo real (2 a 8 jogadores) | Corrida | `MultiplayerManager`, `MultiplayerRoom`, `MultiplayerConnection` | 2, 4 |
 | Ranking dos treinos (hoje, semana, sempre) | Ranking | `RankingScreen`, `StatsApi`, função `leaderboard` no banco | 3, 4, 5 |
 | Perfil com estatísticas e evolução | Perfil | `ProfileScreen`, `PlayerStats`, `StatsApi` | 3, 4, 5 |
@@ -52,7 +52,7 @@ Ordem sugerida: 1 → 2 → 3 → 4 → 5, seguindo o caminho de uma tecla digit
 
 | Requisito | Como foi atendido | Parte |
 |---|---|---|
-| Estável, sem travamentos | Motor recusa entradas inválidas; corrida termina mesmo se alguém cair; reconexão mantém o progresso; 63 testes automáticos | 1, 2 |
+| Estável, sem travamentos | Motor recusa entradas inválidas; corrida termina mesmo se alguém cair; reconexão mantém o progresso; 67 testes automáticos | 1, 2 |
 | Interface clara e minimalista | Tema escuro, poucas cores, tudo em português, funções inacabadas escondidas, layout que se adapta à janela | 5 |
 | Seguro | Senha fica no Supabase Auth; token verificado na API; RLS faz cada usuário ver só os próprios dados; o ranking só expõe o resumo de cada jogador, nunca os treinos | 3 |
 | Justo na competição | Métricas da corrida calculadas no servidor, não no app do jogador | 2 |
@@ -221,7 +221,7 @@ classDiagram
 
 **Conceitos para mostrar:**
 - **Herança:** `APIModel` herda de `BaseModel` (Pydantic) e define uma regra comum (`extra="forbid"`: campos desconhecidos são recusados). Todos os modelos (`RoomCreate`, `UserSettings`…) herdam dela. `SoloTrainingSessionRead` herda de `SoloTrainingSessionCreate` e só acrescenta campos.
-- **Enumerações:** `CaretStyle`, `RoomStatus`, `TextDifficulty` limitam os valores aceitos.
+- **Enumerações:** `CaretStyle`, `RoomStatus`, `TextDifficulty` limitam os valores aceitos. Exemplo: o nível da sala (`RoomCreate.difficulty`) é um `TextDifficulty`; se o app mandar `"impossivel"`, a API recusa sem nenhum `if` escrito à mão, e o banco confere de novo dentro de `room_create`.
 - **Objeto de valor imutável:** `CurrentUser` (`frozen=True`) representa o usuário logado; o token tem `repr=False` para nunca aparecer em logs.
 - **Encapsulamento:** `SupabaseRest` guarda a URL e os cabeçalhos em atributos privados; as rotas só chamam `request()` e `rpc()`.
 - **Segurança no banco:** as políticas RLS (Row Level Security) fazem cada usuário só enxergar os próprios dados, mesmo que alguém chame o banco direto.
