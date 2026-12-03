@@ -56,6 +56,9 @@ class RaceResult:
     net_wpm: float
     accuracy: float
     elapsed_seconds: float
+    raw_wpm: float = 0.0
+    errors: int = 0
+    characters_typed: int = 0
 
     @classmethod
     def from_metrics(cls, user_id: str, place: int, metrics: TypingMetrics) -> RaceResult:
@@ -67,6 +70,9 @@ class RaceResult:
             net_wpm=round(metrics.net_wpm, 1),
             accuracy=round(metrics.accuracy, 1),
             elapsed_seconds=round(metrics.elapsed_seconds, 1),
+            raw_wpm=round(metrics.raw_wpm, 1),
+            errors=metrics.errors,
+            characters_typed=metrics.characters_typed,
         )
 
     def to_event(self, name: str | None) -> dict[str, Any]:

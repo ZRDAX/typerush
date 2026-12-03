@@ -241,6 +241,8 @@ class LeaderboardEntry(APIModel):
     avg_wpm: float
     avg_accuracy: float
     sessions: int
+    races: int = 0
+    wins: int = 0
     is_self: bool = False
 
 

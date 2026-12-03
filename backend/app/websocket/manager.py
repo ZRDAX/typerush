@@ -8,12 +8,14 @@ from uuid import UUID
 
 from fastapi import WebSocket
 
+from backend.app.core.auth import CurrentUser
 from backend.app.domain.multiplayer import (
     FinishReason,
     MultiplayerPlayer,
     MultiplayerRoom,
     RacePhase,
 )
+from backend.app.websocket.results_store import RaceResultStore, SupabaseRaceResultStore
 from typerush_core.typing import TypingSession
 
 _FULL_ROOM_COUNTDOWN = 3.0
@@ -30,13 +32,16 @@ class RoomConnections:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     last_activity: float = field(default_factory=time.monotonic)
     names: dict[str, str] = field(default_factory=dict)
+    users: dict[str, CurrentUser] = field(default_factory=dict)
+    save_task: asyncio.Task[None] | None = None
 
 
 class MultiplayerManager:
     """Single-process WebSocket room state; persistent results are a Phase 6 concern."""
 
-    def __init__(self) -> None:
+    def __init__(self, store: RaceResultStore | None = None) -> None:
         self._rooms: dict[str, RoomConnections] = {}
+        self._store = store
 
     async def connect(
         self,
@@ -47,12 +52,15 @@ class MultiplayerManager:
         member_ids: list[str],
         text: str,
         names: dict[str, str] | None = None,
+        user: CurrentUser | None = None,
     ) -> None:
         room_key, user_key = str(room_id), str(user_id)
         state = self._rooms.setdefault(room_key, RoomConnections())
         old_socket: WebSocket | None = None
         async with state.lock:
             state.names.update(names or {})
+            if user is not None:
+                state.users[user_key] = user
             old_socket = state.sockets.get(user_key)
             state.sockets[user_key] = websocket
             state.last_activity = time.monotonic()
@@ -168,7 +176,7 @@ class MultiplayerManager:
                 }
                 # O primeiro a completar o texto encerra a corrida para todos.
                 finished = metrics.completed and game.finish(now, FinishReason.FIRST_FINISHED)
-                completed_event = self._completed_event(state) if finished else None
+                completed_event = self._end_race(room_key, state) if finished else None
         if outcome != "accepted" or metrics is None:
             if resync:
                 await self._send_snapshot(room_key, state, user_key, game.text)
@@ -280,8 +288,17 @@ class MultiplayerManager:
         async with state.lock:
             if state.game is not game or not game.finish(time.monotonic(), FinishReason.TIME_UP):
                 return
-            completed_event = self._completed_event(state)
+            completed_event = self._end_race(room_key, state)
         await self.broadcast(UUID(room_key), completed_event)
+
+    def _end_race(self, room_key: str, state: RoomConnections) -> dict[str, Any]:
+        """Monta o evento de fim e guarda os resultados em segundo plano (uma vez só)."""
+        game = state.game
+        if self._store is not None and state.save_task is None:
+            state.save_task = asyncio.create_task(
+                self._store.save(room_key, game.results(), dict(state.users))
+            )
+        return self._completed_event(state)
 
     @staticmethod
     def _completed_event(state: RoomConnections) -> dict[str, Any]:
@@ -312,4 +329,4 @@ class MultiplayerManager:
         ]
 
 
-multiplayer_manager = MultiplayerManager()
+multiplayer_manager = MultiplayerManager(SupabaseRaceResultStore())

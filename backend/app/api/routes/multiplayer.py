@@ -67,6 +67,7 @@ async def room_websocket(websocket: WebSocket, room_id: UUID) -> None:
         member_ids=member_ids,
         text=text,
         names=names,
+        user=user,
     )
     try:
         while True:

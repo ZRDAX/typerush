@@ -155,6 +155,8 @@ async def build_training(page: ft.Page) -> None:
                         on_replay=lambda: page.run_task(retry_same_text),
                         on_new_text=lambda: page.run_task(fetch_text),
                         persistence_status=result_persist_status,
+                        # Sem conta não há painel; o visitante segue no treino.
+                        on_exit=restore_dashboard if authenticated_account else None,
                     )
                     result_screen.show(page, screen_host)
                 if authenticated_account is None:

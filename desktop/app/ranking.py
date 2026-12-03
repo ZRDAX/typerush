@@ -11,7 +11,7 @@ from desktop.app.screen import FramedScreen, Navigation
 PERIODS = (("day", "Hoje"), ("week", "Semana"), ("all", "Sempre"))
 PODIUM_COLORS = {1: "#E7C35A", 2: "#B9C0CC", 3: "#C98A5B"}
 # Larguras das colunas da tabela (posição, WPM, média, precisão, treinos).
-_COLUMNS = (44, 70, 70, 76, 60)
+_COLUMNS = (44, 70, 70, 76, 60, 64, 64)
 
 
 class RankingScreen(FramedScreen):
@@ -152,7 +152,8 @@ class RankingScreen(FramedScreen):
                             ft.Text(_name(entry), size=13, color=TEXT, weight=ft.FontWeight.BOLD),
                             ft.Text(
                                 f"{entry['avg_accuracy']:.1f}% precisão · "
-                                f"{entry['sessions']} treinos",
+                                f"{entry['sessions']} treinos · "
+                                f"{entry.get('wins', 0)} vitórias",
                                 size=9,
                                 color=MUTED,
                             ),
@@ -183,7 +184,16 @@ class RankingScreen(FramedScreen):
         searching: bool = False,
     ) -> ft.Container:
         header = _row(
-            ["POSIÇÃO", "JOGADOR", "MELHOR", "MÉDIA", "PRECISÃO", "TREINOS"],
+            [
+                "POSIÇÃO",
+                "JOGADOR",
+                "MELHOR",
+                "MÉDIA",
+                "PRECISÃO",
+                "TREINOS",
+                "CORRIDAS",
+                "VITÓRIAS",
+            ],
             color=FAINT,
             size=8,
         )
@@ -218,7 +228,10 @@ class RankingScreen(FramedScreen):
         text = (
             f"{shown} resultado(s) para “{self._query}”"
             if searching
-            else f"Mostrando os {ranked} primeiros colocados · melhor resultado de cada jogador"
+            else (
+                f"Mostrando os {ranked} primeiros colocados · melhor resultado de cada jogador"
+                " em treinos e corridas online"
+            )
         )
         return ft.Container(
             padding=ft.Padding.only(left=10, top=8, bottom=4),
@@ -296,6 +309,8 @@ def _entry_row(entry: dict[str, Any]) -> ft.Container:
             f"{entry['avg_wpm']:.0f}",
             f"{entry['avg_accuracy']:.1f}%",
             str(entry["sessions"]),
+            str(entry.get("races", 0)),
+            str(entry.get("wins", 0)),
         ]
     )
     row.bgcolor = "#1E1A2C" if is_self else None

@@ -28,6 +28,7 @@ class TrainingResultScreen(Screen):
         on_replay: Callable[[], object],
         on_new_text: Callable[[], object],
         persistence_status: ft.Text | None = None,
+        on_exit: Callable[[], object] | None = None,
     ) -> None:
         self._metrics = metrics
         self._text_title = text_title
@@ -35,6 +36,7 @@ class TrainingResultScreen(Screen):
         self._on_replay = on_replay
         self._on_new_text = on_new_text
         self._persistence_status = persistence_status
+        self._on_exit = on_exit
 
     def build(self) -> ft.Column:
         status = [self._persistence_status] if self._persistence_status is not None else []
@@ -166,7 +168,8 @@ class TrainingResultScreen(Screen):
                         color=MUTED,
                         weight=ft.FontWeight.BOLD,
                     ),
-                    ft.Container(height=132, content=chart),
+                    # Numa linha, ``expand`` faz o gráfico ocupar a largura toda do card.
+                    ft.Container(height=132, content=ft.Row(controls=[chart])),
                     ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
@@ -218,6 +221,19 @@ class TrainingResultScreen(Screen):
                 on_click=lambda _: self._on_new_text(),
                 bgcolor=CARD,
                 color=TEXT,
+            ),
+            *(
+                [
+                    ft.Button(
+                        content=ft.Text("Voltar ao painel", color=TEXT),
+                        icon=ft.Icons.HOME_OUTLINED,
+                        on_click=lambda _: self._on_exit(),
+                        bgcolor=CARD,
+                        color=TEXT,
+                    )
+                ]
+                if self._on_exit is not None
+                else []
             ),
         ]
 
