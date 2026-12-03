@@ -3,6 +3,7 @@ from unittest.mock import Mock
 import flet as ft
 import pytest
 
+from desktop.app.auth import USERNAME_EMAIL_DOMAIN, DesktopAuthService
 from desktop.app.caret import BlockCaret, CaretRenderer, LineCaret, UnderlineCaret, caret_renderer
 from desktop.app.results import TrainingResultScreen
 from desktop.app.screen import Screen
@@ -65,3 +66,8 @@ def test_result_screen_shows_itself_in_the_host_and_sets_the_title() -> None:
 
     assert host.content is content
     assert page.title == "TypeRush · Resultado"
+
+
+def test_login_uses_the_username_and_still_accepts_old_emails() -> None:
+    assert DesktopAuthService.login_email(" Bryan_01 ") == f"bryan_01@{USERNAME_EMAIL_DOMAIN}"
+    assert DesktopAuthService.login_email("antigo@exemplo.com") == "antigo@exemplo.com"

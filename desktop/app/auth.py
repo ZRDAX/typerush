@@ -25,6 +25,10 @@ MOCK_RESET_CODE = "123456"
 # Hidden from the UI until they work for real: unfinished options confuse players.
 PASSWORD_RESET_AVAILABLE = False
 OAUTH_AVAILABLE = False
+# Contas entram só com usuário e senha. O Supabase Auth exige um e-mail, então o
+# app monta um endereço interno com este domínio, que nunca recebe mensagens.
+USERNAME_EMAIL_DOMAIN = "players.typerush.app"
+USERNAME_PATTERN = r"[A-Za-z0-9_]{3,30}"
 
 
 class DesktopAuthSettings(BaseSettings):
@@ -74,11 +78,22 @@ class DesktopAuthService:
             self._client = create_client(self.url, self.anon_key)
         return self._client
 
-    async def sign_in(self, email: str, password: str) -> AuthenticatedAccount:
+    @staticmethod
+    def login_email(identifier: str) -> str:
+        """E-mail usado no Supabase Auth para um nome de usuário.
+
+        Contas antigas, criadas com e-mail de verdade, ainda entram digitando o e-mail.
+        """
+        identifier = identifier.strip()
+        if "@" in identifier:
+            return identifier
+        return f"{identifier.lower()}@{USERNAME_EMAIL_DOMAIN}"
+
+    async def sign_in(self, identifier: str, password: str) -> AuthenticatedAccount:
         client = self._get_client()
         response = await asyncio.to_thread(
             client.auth.sign_in_with_password,
-            {"email": email, "password": password},
+            {"email": self.login_email(identifier), "password": password},
         )
         return await self._finish_auth(response, client, username_hint=None, display_name=None)
 
@@ -87,14 +102,13 @@ class DesktopAuthService:
         *,
         username: str,
         display_name: str,
-        email: str,
         password: str,
     ) -> AuthenticatedAccount | None:
         client = self._get_client()
         response = await asyncio.to_thread(
             client.auth.sign_up,
             {
-                "email": email,
+                "email": self.login_email(username),
                 "password": password,
                 "options": {"data": {"username": username, "display_name": display_name}},
             },
@@ -127,7 +141,8 @@ class DesktopAuthService:
             raise RuntimeError("A autenticação não retornou uma sessão válida.")
 
         token = session.access_token
-        async with httpx.AsyncClient(timeout=8.0) as api:
+        # O servidor gratuito pode estar acordando: a primeira resposta leva até 1 minuto.
+        async with httpx.AsyncClient(timeout=60.0) as api:
             headers = {"Authorization": f"Bearer {token}"}
             response = await api.get(f"{API_URL}/api/v1/users/me", headers=headers)
             if response.status_code == 404:
@@ -190,18 +205,15 @@ class DesktopAuthService:
 def _auth_error_message(error: Exception) -> str:
     message = str(getattr(error, "message", error)).lower()
     if "invalid login credentials" in message:
-        return "E-mail ou senha incorretos. Confira os dados e tente novamente."
+        return "Usuário ou senha incorretos. Confira os dados e tente novamente."
     if "already registered" in message or "user already exists" in message:
-        return (
-            "Este e-mail já foi cadastrado. Tente entrar; se o primeiro cadastro "
-            "foi interrompido, o perfil será concluído agora."
-        )
+        return "Este nome de usuário já está em uso. Escolha outro ou entre na sua conta."
     if "password" in message and ("weak" in message or "least" in message or "length" in message):
         return "A senha não atende ao requisito de segurança do Supabase."
     if "email" in message and ("invalid" in message or "format" in message):
-        return "Digite um endereço de e-mail válido."
+        return "Nome de usuário inválido. Use de 3 a 30 letras, números ou _."
     if "connect" in message or "timeout" in message or "temporarily" in message:
-        return "Não foi possível conectar ao Supabase local. Confira se a stack está ativa."
+        return "Não foi possível conectar ao servidor. Confira a internet e tente novamente."
     if isinstance(error, httpx.HTTPStatusError):
         return (
             "A sessão foi criada, mas a API não conseguiu carregar o perfil. "
@@ -249,9 +261,9 @@ def build_auth_screen(
     email_field = text_field()
     email_field.keyboard_type = ft.KeyboardType.EMAIL
     email_field.hint_text = "Digite seu e-mail"
+    email_field.visible = False
     username_field = text_field()
-    username_field.hint_text = "3 a 30 letras, números ou _"
-    username_field.visible = False
+    username_field.hint_text = "Digite seu nome de usuário"
     display_name_field = text_field()
     display_name_field.hint_text = "Como devemos chamar você?"
     display_name_field.visible = False
@@ -290,10 +302,8 @@ def build_auth_screen(
         visible=PASSWORD_RESET_AVAILABLE,
     )
 
-    email_label = ft.Text("E-mail", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
-    username_label = ft.Text(
-        "Nome de usuário", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
-    )
+    email_label = ft.Text("E-mail", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False)
+    username_label = ft.Text("Nome de usuário", size=8, color=TEXT, weight=ft.FontWeight.BOLD)
     display_name_label = ft.Text(
         "Nome de exibição", size=8, color=TEXT, weight=ft.FontWeight.BOLD, visible=False
     )
@@ -325,8 +335,13 @@ def build_auth_screen(
             submit_label = "Entrar"
             switch_label = "Criar conta"
             switch_prompt.value = "Novo no TypeRush?"
-        username_field.visible = register and not resetting
-        username_label.visible = register and not resetting
+        username_field.visible = not resetting
+        username_label.visible = not resetting
+        username_field.hint_text = (
+            "3 a 30 letras, números ou _" if register else "Digite seu nome de usuário"
+        )
+        email_field.visible = resetting
+        email_label.visible = resetting
         display_name_field.visible = register and not resetting
         display_name_label.visible = register and not resetting
         confirm_field.visible = register and not resetting
@@ -355,9 +370,15 @@ def build_auth_screen(
         if is_submitting:
             return
         email = (email_field.value or "").strip()
+        username = (username_field.value or "").strip()
         password = password_field.value or ""
-        if not email or "@" not in email:
+        if is_resetting and "@" not in email:
             status.value = "Digite um e-mail válido."
+            status.color = "#F29A9A"
+            page.update()
+            return
+        if not is_resetting and not username:
+            status.value = "Digite seu nome de usuário."
             status.color = "#F29A9A"
             page.update()
             return
@@ -368,14 +389,13 @@ def build_auth_screen(
             return
 
         if is_registering:
-            username = (username_field.value or "").strip()
             display_name = (display_name_field.value or "").strip() or username
             if len(display_name) > 60:
                 status.value = "O nome de exibição deve ter até 60 caracteres."
                 status.color = "#F29A9A"
                 page.update()
                 return
-            if not re.fullmatch(r"[A-Za-z0-9_]{3,30}", username):
+            if not re.fullmatch(USERNAME_PATTERN, username):
                 status.value = "Use de 3 a 30 letras, números ou underline no nome de usuário."
                 status.color = "#F29A9A"
                 page.update()
@@ -445,16 +465,15 @@ def build_auth_screen(
                 account = await service.sign_up(
                     username=username,
                     display_name=display_name,
-                    email=email,
                     password=password,
                 )
                 if account is None:
-                    status.value = "Conta criada. Confirme o e-mail e depois entre para continuar."
+                    status.value = "Conta criada. Entre com seu nome de usuário e senha."
                     status.color = CYAN
                 else:
                     await on_authenticated(account)
                 return
-            account = await service.sign_in(email, password)
+            account = await service.sign_in(username, password)
             await on_authenticated(account)
         except Exception as error:  # Never display tokens or private auth data.
             status.value = _auth_error_message(error)
